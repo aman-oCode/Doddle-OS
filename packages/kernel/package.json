@@ -1,0 +1,44 @@
+{
+  "name": "@doddle/kernel",
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./budget-guard": {
+      "import": "./dist/budget-guard.js",
+      "types": "./dist/budget-guard.d.ts"
+    },
+    "./step-machine": {
+      "import": "./dist/step-machine.js",
+      "types": "./dist/step-machine.d.ts"
+    },
+    "./approvals": {
+      "import": "./dist/approvals.js",
+      "types": "./dist/approvals.d.ts"
+    },
+    "./llm-gateway": {
+      "import": "./dist/llm-gateway.js",
+      "types": "./dist/llm-gateway.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "test": "echo \"no tests yet\""
+  },
+  "dependencies": {
+    "@doddle/contracts": "workspace:*",
+    "ioredis": "^5.4.0",
+    "pg": "^8.11.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.11.0",
+    "typescript": "^5.6.0"
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "vertical_slug": "marketing",
+  "name": "AI Visibility Audit",
+  "version": "1.0.0",
+  "description": "Comprehensive AI visibility audit for brand presence in LLM responses",
+  "roles": [
+    {
+      "id": "geo_collector",
+      "name": "GEO Collector",
+      "description": "Collects domain metrics and AI visibility data from external APIs",
+      "tools": ["fetch_domain_metrics", "fetch_competitor_metrics"]
+    },
+    {
+      "id": "geo_strategist",
+      "name": "GEO Strategist",
+      "description": "Analyzes collected data and generates strategic recommendations",
+      "tools": ["analyze_visibility_gaps", "generate_recommendations"]
+    },
+    {
+      "id": "client_dispatcher",
+      "name": "Client Dispatcher",
+      "description": "Dispatches final audit report to client via email",
+      "tools": ["send_client_report"]
+    }
+  ],
+  "task_dag": [
+    {
+      "id": "collect_audit_data",
+      "name": "Collect Domain Audit Data",
+      "description": "Fetch domain visibility metrics and competitor comparisons",
+      "role": "geo_collector",
+      "tier": "M0",
+      "tool": "fetch_domain_metrics",
+      "params": {
+        "domain": "{{project.config.domain}}",
+        "include_competitors": true
+      },
+      "dependencies": []
+    },
+    {
+      "id": "generate_audit_report",
+      "name": "Generate Audit Report",
+      "description": "Analyze collected data and generate comprehensive audit report",
+      "role": "geo_strategist",
+      "tier": "M1",
+      "tool": "analyze_visibility_gaps",
+      "params": {
+        "audit_data_ref": "{{task.collect_audit_data.output}}"
+      },
+      "dependencies": ["collect_audit_data"]
+    },
+    {
+      "id": "dispatch_client_report",
+      "name": "Dispatch Client Report",
+      "description": "Send final audit report to client via email",
+      "role": "client_dispatcher",
+      "tier": "M3",
+      "tool": "send_client_report",
+      "params": {
+        "to": "{{project.config.client_email}}",
+        "subject": "Your AI Visibility Audit Report - {{project.config.domain}}",
+        "report_ref": "{{task.generate_audit_report.output}}"
+      },
+      "dependencies": ["generate_audit_report"]
+    }
+  ],
+  "tool_definitions": {
+    "fetch_domain_metrics": {
+      "description": "Fetch domain visibility metrics from external API",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "domain": { "type": "string" },
+          "include_competitors": { "type": "boolean" }
+        },
+        "required": ["domain"]
+      }
+    },
+    "analyze_visibility_gaps": {
+      "description": "Analyze collected data and identify visibility gaps",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "audit_data_ref": { "type": "string" }
+        },
+        "required": ["audit_data_ref"]
+      }
+    },
+    "send_client_report": {
+      "description": "Send audit report to client via email",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "to": { "type": "string", "format": "email" },
+          "subject": { "type": "string" },
+          "report_ref": { "type": "string" }
+        },
+        "required": ["to", "subject", "report_ref"]
+      }
+    }
+  }
+}

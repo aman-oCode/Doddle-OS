@@ -1,0 +1,40 @@
+{
+  "name": "@doddle/connectors",
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./vault": {
+      "import": "./dist/vault.js",
+      "types": "./dist/vault.d.ts"
+    },
+    "./artifact-store": {
+      "import": "./dist/artifact-store.js",
+      "types": "./dist/artifact-store.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "test": "echo \"no tests yet\""
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1193.0",
+    "@aws-sdk/s3-request-presigner": "^3.1193.0",
+    "@doddle/contracts": "workspace:*",
+    "@doddle/kernel": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "node-fetch": "^3.3.2",
+    "pg": "^8.11.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.11.0",
+    "typescript": "^5.6.0"
+  }
+}

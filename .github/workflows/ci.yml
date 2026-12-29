@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.12.0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm -r build
+
+      - run: pnpm run test:unit
+
+      - name: Create CI .env
+        run: |
+          cat > .env << 'EOF'
+          DATABASE_URL=postgresql://doddle:doddle_dev_password@localhost:15432/doddle_os
+          REDIS_URL=redis://localhost:16379
+          GEMINI_API_KEY=ci-dummy-gemini-key
+          LLM_MODEL=gemini-3.5-flash-lite
+          VAULT_MASTER_KEY_HEX=0000000000000000000000000000000000000000000000000000000000000000
+          JWT_SECRET=ci-jwt-secret-dummy-0123456789abcdef
+          S3_BUCKET=doddle-artifacts
+          S3_ENDPOINT=http://localhost:4566
+          S3_REGION=us-east-1
+          S3_ACCESS_KEY=test
+          S3_SECRET_KEY=test
+          EOF
+
+      - name: Start services
+        run: pnpm run db:up
+
+      - name: Wait for services healthy
+        run: |
+          for i in $(seq 1 30); do
+            P=$(docker inspect -f '{{.State.Health.Status}}' doddle-postgres 2>/dev/null || true)
+            R=$(docker inspect -f '{{.State.Health.Status}}' doddle-redis 2>/dev/null || true)
+            M=$(docker inspect -f '{{.State.Health.Status}}' doddle-minio 2>/dev/null || true)
+            if [ "$P" = "healthy" ] && [ "$R" = "healthy" ] && [ "$M" = "healthy" ]; then
+              echo "All services healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Services failed to become healthy" >&2
+          exit 1
+
+      - name: Wait for doddle-artifacts bucket
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose -f docker-compose.selfhost.yml exec -T minio awslocal s3 ls 2>/dev/null | grep -q doddle-artifacts; then
+              echo "doddle-artifacts bucket ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "doddle-artifacts bucket not found" >&2
+          exit 1
+
+      - name: Run integration tests
+        run: pnpm run test:integration
+
+      - name: Teardown
+        if: always()
+        run: |
+          docker compose -f docker-compose.selfhost.yml down -v || true
+          rm -f .env

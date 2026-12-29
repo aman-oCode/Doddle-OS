@@ -1,0 +1,62 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: doddle-postgres
+    environment:
+      POSTGRES_USER: doddle
+      POSTGRES_PASSWORD: doddle_dev_password
+      POSTGRES_DB: doddle_os
+    ports:
+      - "15432:5432"
+    volumes:
+      - ./packages/db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./packages/db/02_vault.sql:/docker-entrypoint-initdb.d/02_vault.sql:ro
+      - ./packages/db/03_artifacts_versioning.sql:/docker-entrypoint-initdb.d/03_artifacts_versioning.sql:ro
+      - ./packages/db/04_sla_and_auth.sql:/docker-entrypoint-initdb.d/04_sla_and_auth.sql:ro
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U doddle -d doddle_os"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: valkey/valkey:8-alpine
+    container_name: doddle-redis
+    command: ["valkey-server", "--appendonly", "yes"]
+    ports:
+      - "16379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: localstack/localstack:2.0
+    container_name: doddle-minio
+    ports:
+      - "4566:4566"
+      - "9001:9001"
+    environment:
+      SERVICES: s3
+      DEBUG: 1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+      LOCALSTACK_AUTH_TOKEN: test
+    volumes:
+      - ./scripts/init-localstack-s3.sh:/etc/localstack/init/ready.d/init-s3.sh:ro
+      - minio_data:/var/lib/localstack
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:

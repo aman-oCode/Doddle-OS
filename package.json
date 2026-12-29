@@ -1,0 +1,20 @@
+{
+  "name": "doddle-os",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:up": "docker compose -f docker-compose.selfhost.yml up -d",
+    "db:down": "docker compose -f docker-compose.selfhost.yml down -v",
+    "db:logs": "docker compose -f docker-compose.selfhost.yml logs -f",
+    "verify": "docker compose -f docker-compose.selfhost.yml exec -T postgres psql -U doddle -d doddle_os -c \"\\dt\" && docker compose -f docker-compose.selfhost.yml exec -T redis valkey-cli ping",
+    "build": "pnpm -r run build",
+    "test": "node --test tests/*.test.mjs",
+    "test:unit": "node --test tests/unit.test.mjs",
+    "test:integration": "node --test tests/integration.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "packageManager": "pnpm@9.12.0"
+}

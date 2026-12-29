@@ -1,0 +1,107 @@
+{
+  "vertical_slug": "marketing",
+  "name": "AI Visibility Audit",
+  "description": "Comprehensive AI visibility audit for client domains - collects GEO data, analyzes strategic positioning, and dispatches client reports",
+  "version": "1.0.0",
+  "roles": [
+    {
+      "key": "geo_collector",
+      "name": "GEO Collector",
+      "description": "Collects AI visibility metrics and domain audit data from external APIs",
+      "tier": "M0",
+      "tools": ["fetch_domain_audit", "fetch_ai_mentions", "fetch_competitor_data"]
+    },
+    {
+      "key": "geo_strategist",
+      "name": "GEO Strategist",
+      "description": "Analyzes collected data and formulates strategic recommendations",
+      "tier": "M1",
+      "tools": ["analyze_visibility_gaps", "generate_recommendations", "create_strategy_brief"]
+    },
+    {
+      "key": "client_dispatcher",
+      "name": "Client Dispatcher",
+      "description": "Sends finalized audit reports to clients via email",
+      "tier": "M3",
+      "tools": ["send_client_report", "schedule_follow_up"]
+    }
+  ],
+  "tasks": [
+    {
+      "key": "collect_geo_data",
+      "name": "Collect GEO Data",
+      "description": "Fetch domain audit, AI mentions, and competitor comparison data",
+      "role": "geo_collector",
+      "tier": "M0",
+      "tool_spec": {
+        "tool": "fetch_domain_audit",
+        "params_schema": {
+          "type": "object",
+          "properties": {
+            "domain": { "type": "string", "description": "Target domain to audit" }
+          },
+          "required": ["domain"]
+        }
+      },
+      "depends_on": [],
+      "dep_gate": "all_completed"
+    },
+    {
+      "key": "analyze_and_strategize",
+      "name": "Analyze & Strategize",
+      "description": "Analyze collected data, identify visibility gaps, and generate strategic recommendations",
+      "role": "geo_strategist",
+      "tier": "M1",
+      "tool_spec": {
+        "tool": "analyze_visibility_gaps",
+        "params_schema": {
+          "type": "object",
+          "properties": {
+            "audit_data": { "type": "object", "description": "Raw audit data from collector" }
+          },
+          "required": ["audit_data"]
+        }
+      },
+      "depends_on": ["collect_geo_data"],
+      "dep_gate": "all_succeeded"
+    },
+    {
+      "key": "dispatch_client_report",
+      "name": "Dispatch Client Report",
+      "description": "Send finalized audit report to client via email",
+      "role": "client_dispatcher",
+      "tier": "M3",
+      "tool_spec": {
+        "tool": "send_client_report",
+        "params_schema": {
+          "type": "object",
+          "properties": {
+            "client_email": { "type": "string", "format": "email" },
+            "report_summary": { "type": "string" },
+            "full_report": { "type": "object" }
+          },
+          "required": ["client_email", "report_summary"]
+        }
+      },
+      "depends_on": ["analyze_and_strategize"],
+      "dep_gate": "all_succeeded"
+    }
+  ],
+  "task_dependencies": [
+    {
+      "task_key": "analyze_and_strategize",
+      "depends_on_task_key": "collect_geo_data",
+      "gate": "all_succeeded"
+    },
+    {
+      "task_key": "dispatch_client_report",
+      "depends_on_task_key": "analyze_and_strategize",
+      "gate": "all_succeeded"
+    }
+  ],
+  "default_config": {
+    "budget_cap_usd": 10.00,
+    "max_retries_per_task": 3,
+    "sla_hours": 24
+  }
+}

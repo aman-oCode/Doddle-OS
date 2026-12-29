@@ -1,0 +1,98 @@
+{
+  "vertical_slug": "marketing",
+  "name": "AI Visibility Audit",
+  "version": "1.0.0",
+  "description": "Automated AI search visibility audit with client report delivery",
+  "roles": [
+    {
+      "key": "geo_collector",
+      "name": "GEO Collector",
+      "description": "Collects AI search visibility data for target domain",
+      "tier": "M0",
+      "tools": ["fetch_ai_visibility_metrics"]
+    },
+    {
+      "key": "geo_strategist", 
+      "name": "GEO Strategist",
+      "description": "Analyzes collected data and generates strategic insights",
+      "tier": "M1",
+      "tools": ["analyze_visibility_gaps", "generate_recommendations"]
+    },
+    {
+      "key": "client_dispatcher",
+      "name": "Client Dispatcher", 
+      "description": "Delivers final audit report to client via email",
+      "tier": "M3",
+      "tools": ["send_client_report"]
+    }
+  ],
+  "tasks": [
+    {
+      "key": "collect_ai_visibility",
+      "name": "Collect AI Visibility Metrics",
+      "description": "Fetch AI search visibility data for the target domain from multiple LLM providers",
+      "role": "geo_collector",
+      "tier": "M0",
+      "tool": "fetch_ai_visibility_metrics",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "domain": { "type": "string", "description": "Target domain to audit" },
+          "providers": { "type": "array", "items": { "type": "string" }, "default": ["openai", "anthropic", "perplexity"] },
+          "queries": { "type": "array", "items": { "type": "string" }, "default": ["What is {domain}?", "Best alternatives to {domain}", "{domain} pricing", "{domain} reviews"] }
+        },
+        "required": ["domain"]
+      },
+      "depends_on": [],
+      "dep_gate": "all_succeeded"
+    },
+    {
+      "key": "analyze_and_report",
+      "name": "Analyze Visibility Gaps & Generate Report",
+      "description": "Analyze collected metrics, identify gaps, and generate comprehensive client report",
+      "role": "geo_strategist",
+      "tier": "M1",
+      "tool": "analyze_visibility_gaps",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "raw_metrics": { "type": "object", "description": "Raw visibility metrics from collector" },
+          "domain": { "type": "string" }
+        },
+        "required": ["raw_metrics", "domain"]
+      },
+      "depends_on": ["collect_ai_visibility"],
+      "dep_gate": "all_succeeded"
+    },
+    {
+      "key": "dispatch_client_report",
+      "name": "Dispatch Client Report",
+      "description": "Send the finalized audit report to the client via email (requires human approval)",
+      "role": "client_dispatcher", 
+      "tier": "M3",
+      "tool": "send_client_report",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "to": { "type": "string", "format": "email", "description": "Client email address" },
+          "subject": { "type": "string", "description": "Email subject line" },
+          "report_html": { "type": "string", "description": "Full HTML report content" },
+          "report_summary": { "type": "string", "description": "Executive summary for preview" },
+          "domain": { "type": "string" }
+        },
+        "required": ["to", "subject", "report_html", "report_summary", "domain"]
+      },
+      "depends_on": ["analyze_and_report"],
+      "dep_gate": "all_succeeded"
+    }
+  ],
+  "task_dependencies": [
+    { "task": "analyze_and_report", "depends_on": "collect_ai_visibility", "gate": "all_succeeded" },
+    { "task": "dispatch_client_report", "depends_on": "analyze_and_report", "gate": "all_succeeded" }
+  ],
+  "default_config": {
+    "budget_cap_usd": 10.00,
+    "sla_hours": 24,
+    "approval_required_roles": ["client_dispatcher"]
+  }
+}
