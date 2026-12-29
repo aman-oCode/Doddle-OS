@@ -5,9 +5,16 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
-import { Redis } from 'ioredis';
+import { createRequire } from 'node:module';
 import { createToken, verifyToken } from '../apps/server/dist/auth.js';
+
+// Third-party deps used by tests are resolved from the workspace packages that
+// declare them (root package.json has no dependencies, so bare imports like
+// 'pg' would fail under strict `pnpm install --frozen-lockfile` in CI).
+const requireFromConnectors = createRequire(new URL('../packages/connectors/package.json', import.meta.url));
+const requireFromServer = createRequire(new URL('../apps/server/package.json', import.meta.url));
+const { Pool } = requireFromConnectors('pg');
+const { Redis } = requireFromServer('ioredis');
 
 // ---------- env ----------
 function parseEnv(text) {
@@ -213,10 +220,9 @@ async function cleanupS3Artifacts() {
     const require2 = createRequire(import.meta.url);
     let S3ClientCtor, ListObjectsV2Command, DeleteObjectsCommand;
     try {
-      ({ S3Client: S3ClientCtor, ListObjectsV2Command, DeleteObjectsCommand } = require2('@aws-sdk/client-s3'));
+      ({ S3Client: S3ClientCtor, ListObjectsV2Command, DeleteObjectsCommand } = requireFromConnectors('@aws-sdk/client-s3'));
     } catch {
-      const req3 = createRequire('/home/ocode-2023/Desktop/doddle-os/packages/connectors/dist/artifact-store.js');
-      ({ S3Client: S3ClientCtor, ListObjectsV2Command, DeleteObjectsCommand } = req3('@aws-sdk/client-s3'));
+      ({ S3Client: S3ClientCtor, ListObjectsV2Command, DeleteObjectsCommand } = require2('@aws-sdk/client-s3'));
     }
     const s3 = new S3ClientCtor({
       endpoint: rootEnv.S3_ENDPOINT || 'http://localhost:4566',
@@ -323,17 +329,12 @@ describe('Task 2A integration tests', () => {
 
   test('ArtifactStore: ensureBucket, v1+v2 versioning, metadata, signed URL', async () => {
     const { createArtifactStore } = await import('../packages/connectors/dist/artifact-store.js');
-    // S3 client via require to reach @aws-sdk/client-s3
-    const { createRequire } = await import('node:module');
-    const require2 = createRequire(import.meta.url);
-    // Try to resolve S3Client from packages/connectors node_modules
+    // S3 client via require to reach @aws-sdk/client-s3 (resolved from connectors)
     let S3Client, PutObjectCommand, GetObjectCommand, HeadBucketCommand, CreateBucketCommand, getSignedUrl;
     try {
-      S3Client = require2('@aws-sdk/client-s3').S3Client;
-    } catch (e) {
-      // resolve from connectors package dir
-      const req3 = createRequire('/home/ocode-2023/Desktop/doddle-os/packages/connectors/dist/artifact-store.js');
-      S3Client = req3('@aws-sdk/client-s3').S3Client;
+      ({ S3Client, PutObjectCommand, GetObjectCommand, HeadBucketCommand, CreateBucketCommand, getSignedUrl } = requireFromConnectors('@aws-sdk/client-s3'));
+    } catch {
+      ({ S3Client, PutObjectCommand, GetObjectCommand, HeadBucketCommand, CreateBucketCommand, getSignedUrl } = require2('@aws-sdk/client-s3'));
     }
     const artifactStore = createArtifactStore({
       s3Client: new S3Client({
