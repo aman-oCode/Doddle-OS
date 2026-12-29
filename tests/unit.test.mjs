@@ -2,7 +2,7 @@
 // Runs against compiled dist/ artifacts with node:test + node:assert/strict.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateBlueprintManifest, isValidBlueprintKey } from '@doddle/contracts';
+import { validateBlueprintManifest, isValidBlueprintKey } from '../packages/contracts/dist/index.js';
 import { createToken, verifyToken, isDevAuthEnabled } from '../apps/server/dist/auth.js';
 
 // ---------------------------------------------------------------------------
