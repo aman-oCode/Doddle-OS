@@ -6,7 +6,11 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createToken, verifyToken } from '../apps/server/dist/auth.js';
+
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // Third-party deps used by tests are resolved from the workspace packages that
 // declare them (root package.json has no dependencies, so bare imports like
@@ -25,7 +29,7 @@ function parseEnv(text) {
   }
   return env;
 }
-const rootEnv = parseEnv(readFileSync('/home/ocode-2023/Desktop/doddle-os/.env', 'utf-8'));
+const rootEnv = parseEnv(readFileSync(path.join(ROOT_DIR, '.env'), 'utf-8'));
 const DATABASE_URL = rootEnv.DATABASE_URL || 'postgresql://doddle:doddle_dev_password@localhost:15432/doddle_os';
 const REDIS_URL = rootEnv.REDIS_URL || 'redis://localhost:16379';
 const VAULT_MASTER_KEY_HEX = rootEnv.VAULT_MASTER_KEY_HEX || '6c300648c8bd39400ebfa9c7a46cc6ba11b3886d5e0de3e3f0a66573e86f2425';
@@ -93,7 +97,7 @@ async function startServer() {
     JWT_SECRET,
     NODE_ENV: 'development',
   };
-  serverProc = spawn('node', ['apps/server/dist/index.js'], { env, cwd: '/home/ocode-2023/Desktop/doddle-os', stdio: 'pipe' });
+  serverProc = spawn('node', ['apps/server/dist/index.js'], { env, cwd: ROOT_DIR, stdio: 'pipe' });
   // wait for health
   for (let i = 0; i < 60; i++) {
     await new Promise(r => setTimeout(r, 500));
