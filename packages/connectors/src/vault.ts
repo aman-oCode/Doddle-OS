@@ -68,6 +68,26 @@ export class WorkspaceVault {
     const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
     return JSON.parse(plaintext.toString('utf8')) as VaultSecret;
   }
+
+  async listSecretProviders(workspaceId: string): Promise<Array<{ provider: string; key_version: number; updated_at: string }>> {
+    const result = await this.db.query(
+      `SELECT provider, key_version, updated_at FROM workspace_secrets WHERE workspace_id = $1 ORDER BY provider ASC`,
+      [workspaceId]
+    );
+    return result.rows.map((row: { provider: string; key_version: number; updated_at: Date | string }) => ({
+      provider: row.provider,
+      key_version: row.key_version,
+      updated_at: new Date(row.updated_at).toISOString()
+    }));
+  }
+
+  async deleteSecret(workspaceId: string, provider: string): Promise<boolean> {
+    const result = await this.db.query(
+      `DELETE FROM workspace_secrets WHERE workspace_id = $1 AND provider = $2`,
+      [workspaceId, provider]
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
 }
 
 export function createWorkspaceVault(db: Pool, masterKeyHex?: string): WorkspaceVault {

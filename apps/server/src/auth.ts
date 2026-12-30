@@ -1,6 +1,6 @@
 import { Pool } from 'pg';
 import type { FastifyRequest, FastifyReply } from 'fastify';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual, scryptSync, randomBytes } from 'node:crypto';
 
 export interface AuthUser {
   userId: string;
@@ -66,7 +66,28 @@ export function createToken(payload: { userId: string; orgId: string; role?: str
   return `${signingInput}.${signature}`;
 }
 
-export function verifyToken(token: string): (AuthUser & { iat?: number; exp?: number }) | null {
+export function createRefreshToken(payload: { userId: string; orgId: string; role?: string; email?: string }, expiresInSeconds: number = 7 * 24 * 3600): string {
+  const now = Math.floor(Date.now() / 1000);
+  const tokenPayload = {
+    userId: payload.userId,
+    orgId: payload.orgId,
+    role: payload.role,
+    email: payload.email,
+    type: 'refresh',
+    exp: now + expiresInSeconds,
+    iat: now,
+  };
+  const header = { alg: 'HS256', typ: 'JWT' };
+  const headerSeg = base64url(JSON.stringify(header));
+  const payloadSeg = base64url(JSON.stringify(tokenPayload));
+  const signingInput = `${headerSeg}.${payloadSeg}`;
+  const secret = getJwtSecret();
+  if (!secret) throw new Error('JWT_SECRET is required');
+  const signature = createHmac('sha256', secret).update(signingInput).digest('base64url');
+  return `${signingInput}.${signature}`;
+}
+
+function verifySignedToken(token: string): Record<string, unknown> | null {
   try {
     const parts = token.split('.');
     if (parts.length !== 3) return null;
@@ -81,9 +102,45 @@ export function verifyToken(token: string): (AuthUser & { iat?: number; exp?: nu
     if (sigBuf.length !== expectedBuf.length || !timingSafeEqual(sigBuf, expectedBuf)) return null;
     const payload = JSON.parse(Buffer.from(payloadSeg, 'base64url').toString('utf-8'));
     if (typeof payload.exp !== 'number' || payload.exp * 1000 <= Date.now()) return null;
-    return payload as AuthUser & { iat?: number; exp?: number };
+    return payload as Record<string, unknown>;
   } catch {
     return null;
+  }
+}
+
+export function verifyToken(token: string): (AuthUser & { iat?: number; exp?: number }) | null {
+  const payload = verifySignedToken(token);
+  if (!payload) return null;
+  if (payload.type === 'refresh') return null;
+  return payload as unknown as AuthUser & { iat?: number; exp?: number };
+}
+
+export function verifyRefreshToken(token: string): (AuthUser & { iat?: number; exp?: number; type?: string }) | null {
+  const payload = verifySignedToken(token);
+  if (!payload) return null;
+  if (payload.type !== 'refresh') return null;
+  return payload as unknown as AuthUser & { iat?: number; exp?: number; type?: string };
+}
+
+export function hashPassword(password: string): string {
+  const salt = randomBytes(16).toString('hex');
+  const derivedKey = scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derivedKey}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  try {
+    const parts = storedHash.split(':');
+    if (parts.length !== 2) return false;
+    const [salt, keyHex] = parts;
+    if (!salt || !keyHex) return false;
+    const expectedBuf = Buffer.from(keyHex, 'hex');
+    if (expectedBuf.length === 0) return false;
+    const derivedBuf = scryptSync(password, salt, expectedBuf.length);
+    if (derivedBuf.length !== expectedBuf.length) return false;
+    return timingSafeEqual(derivedBuf, expectedBuf);
+  } catch {
+    return false;
   }
 }
 

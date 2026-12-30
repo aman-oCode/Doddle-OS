@@ -13,6 +13,7 @@ services:
       - ./packages/db/02_vault.sql:/docker-entrypoint-initdb.d/02_vault.sql:ro
       - ./packages/db/03_artifacts_versioning.sql:/docker-entrypoint-initdb.d/03_artifacts_versioning.sql:ro
       - ./packages/db/04_sla_and_auth.sql:/docker-entrypoint-initdb.d/04_sla_and_auth.sql:ro
+      - ./packages/db/05_auth_credentials.sql:/docker-entrypoint-initdb.d/05_auth_credentials.sql:ro
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U doddle -d doddle_os"]

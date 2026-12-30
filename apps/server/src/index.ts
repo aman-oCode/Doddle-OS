@@ -11,7 +11,7 @@ import { WorkspaceVault, createWorkspaceVault } from '@doddle/connectors';
 import { ArtifactStore, createArtifactStore } from '@doddle/connectors';
 import { closeAllMcpClients } from '@doddle/connectors';
 import type { VaultSecret } from '@doddle/connectors';
-import { createToken, verifyToken, extractBearerToken, requireAuth, requireWorkspaceRole, AuthContext, AuthUser, assertProductionAuthReady, isDevAuthEnabled } from './auth.js';
+import { createToken, verifyToken, extractBearerToken, requireAuth, requireWorkspaceRole, AuthContext, AuthUser, assertProductionAuthReady, isDevAuthEnabled, hashPassword, verifyPassword, createRefreshToken, verifyRefreshToken } from './auth.js';
 import 'dotenv/config';
 
 const log = createLogger('server');
@@ -263,160 +263,535 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   <title>DoddleOS Core Engine — Operator Console</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; color: #1a1a1a; line-height: 1.5; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #111827; color: #f3f4f6; line-height: 1.5; }
     .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
-    .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; padding: 16px 24px; background: white; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); flex-wrap: wrap; gap: 16px; }
+    .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; padding: 16px 24px; background: #1f2937; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.3); flex-wrap: wrap; gap: 16px; }
     .top-bar-left { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-    .top-bar h1 { font-size: 1.25rem; font-weight: 600; color: #1a1a1a; }
+    .top-bar h1 { font-size: 1.25rem; font-weight: 600; color: #f3f4f6; }
     .model-badge { background: #7c3aed; color: white; padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 500; }
     .blueprint-badge { background: #2563eb; color: white; padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 500; }
     .blueprint-selector { display: flex; align-items: center; gap: 8px; }
-    .blueprint-selector label { font-size: 0.875rem; color: #6b7280; font-weight: 500; }
-    .blueprint-selector select { padding: 8px 12px; border-radius: 6px; border: 1px solid #d1d5db; background: white; font-size: 0.875rem; }
+    .blueprint-selector label { font-size: 0.875rem; color: #9ca3af; font-weight: 500; }
+    .blueprint-selector select { padding: 8px 12px; border-radius: 6px; border: 1px solid #374151; background: #1f2937; color: #f3f4f6; font-size: 0.875rem; }
     .budget-meter { display: flex; align-items: center; gap: 16px; }
-    .budget-bar { width: 200px; height: 8px; background: #e5e7eb; border-radius: 4px; overflow: hidden; }
+    .budget-bar { width: 200px; height: 8px; background: #374151; border-radius: 4px; overflow: hidden; }
     .budget-fill { height: 100%; background: #22c55e; transition: width 0.3s ease; }
     .budget-fill.warning { background: #f59e0b; }
     .budget-fill.danger { background: #ef4444; }
-    .budget-text { font-size: 0.875rem; color: #6b7280; min-width: 120px; }
+    .budget-text { font-size: 0.875rem; color: #9ca3af; min-width: 120px; }
     .btn { padding: 10px 20px; border-radius: 6px; font-size: 0.875rem; font-weight: 500; cursor: pointer; border: none; transition: all 0.2s; }
     .btn-primary { background: #2563eb; color: white; }
     .btn-primary:hover { background: #1d4ed8; }
-    .btn-primary:disabled { background: #93c5fd; cursor: not-allowed; }
+    .btn-primary:disabled { background: #3b82f6; cursor: not-allowed; }
     .btn-danger { background: #ef4444; color: white; }
     .btn-danger:hover { background: #dc2626; }
     .btn-warning { background: #f59e0b; color: white; }
     .btn-warning:hover { background: #d97706; }
     .btn-success { background: #22c55e; color: white; }
     .btn-success:hover { background: #16a34a; }
+    .btn-secondary { background: #374151; color: #f3f4f6; }
+    .btn-secondary:hover { background: #4b5563; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
     @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
-    .panel { background: white; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: 20px; }
-    .panel h2 { font-size: 1rem; font-weight: 600; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #e5e7eb; }
+    .panel { background: #1f2937; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.3); padding: 20px; }
+    .panel h2 { font-size: 1rem; font-weight: 600; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #374151; }
     .status-badge { display: inline-block; padding: 4px 10px; border-radius: 9999px; font-size: 0.75rem; font-weight: 500; text-transform: uppercase; }
-    .status-queued { background: #dbeafe; color: #1e40af; }
-    .status-claiming { background: #fef3c7; color: #92400e; }
-    .status-running { background: #d1fae5; color: #065f46; }
-    .status-parked_approval { background: #fce7f3; color: #9d174d; }
-    .status-completed { background: #d1fae5; color: #065f46; }
-    .status-failed { background: #fee2e2; color: #991b1b; }
-    .status-waiting_approval { background: #fce7f3; color: #9d174d; }
-    .status-approved_ready { background: #d1fae5; color: #065f46; }
-    .tool-card { border: 1px solid #e5e7eb; border-radius: 6px; padding: 12px; margin-bottom: 12px; }
+    .status-queued { background: #1e3a5f; color: #93c5fd; }
+    .status-claiming { background: #78350f; color: #fcd34d; }
+    .status-running { background: #064e3b; color: #6ee7b7; }
+    .status-parked_approval { background: #831843; color: #f9a8d4; }
+    .status-completed { background: #064e3b; color: #6ee7b7; }
+    .status-failed { background: #7f1d1d; color: #fca5a5; }
+    .status-waiting_approval { background: #831843; color: #f9a8d4; }
+    .status-approved_ready { background: #064e3b; color: #6ee7b7; }
+    .tool-card { border: 1px solid #374151; border-radius: 6px; padding: 12px; margin-bottom: 12px; background: #111827; }
     .tool-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
     .tool-name { font-weight: 500; }
-    .tool-tier { font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; background: #f3f4f6; color: #374151; }
-    .tool-output { font-size: 0.75rem; color: #6b7280; background: #f9fafb; padding: 8px; border-radius: 4px; white-space: pre-wrap; max-height: 200px; overflow: auto; }
-    .approval-card { border: 2px solid #f59e0b; border-radius: 8px; padding: 16px; background: #fffbeb; }
+    .tool-tier { font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; background: #374151; color: #9ca3af; }
+    .tool-output { font-size: 0.75rem; color: #9ca3af; background: #111827; padding: 8px; border-radius: 4px; white-space: pre-wrap; max-height: 200px; overflow: auto; }
+    .approval-card { border: 2px solid #f59e0b; border-radius: 8px; padding: 16px; background: #1f2937; }
     .approval-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-    .approval-title { font-weight: 600; color: #92400e; }
-    .approval-details { font-size: 0.875rem; color: #374151; margin-bottom: 12px; }
+    .approval-title { font-weight: 600; color: #fbbf24; }
+    .approval-details { font-size: 0.875rem; color: #d1d5db; margin-bottom: 12px; }
     .approval-detail-row { display: flex; gap: 8px; margin-bottom: 4px; }
-    .approval-label { font-weight: 500; color: #6b7280; min-width: 100px; }
-    .approval-value { color: #1a1a1a; word-break: break-all; }
-    .approval-hash { font-family: monospace; font-size: 0.75rem; background: #f3f4f6; padding: 8px; border-radius: 4px; word-break: break-all; margin-bottom: 16px; }
+    .approval-label { font-weight: 500; color: #9ca3af; min-width: 100px; }
+    .approval-value { color: #f3f4f6; word-break: break-all; }
+    .approval-hash { font-family: monospace; font-size: 0.75rem; background: #111827; padding: 8px; border-radius: 4px; word-break: break-all; margin-bottom: 16px; }
     .approval-actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .timeline { display: flex; flex-direction: column; gap: 8px; }
-    .timeline-item { display: flex; gap: 12px; padding: 10px; background: #f9fafb; border-radius: 6px; font-size: 0.8125rem; }
-    .timeline-time { color: #6b7280; white-space: nowrap; min-width: 80px; }
-    .timeline-type { font-weight: 500; color: #2563eb; min-width: 100px; }
-    .timeline-message { color: #374151; flex: 1; }
+    .timeline-item { display: flex; gap: 12px; padding: 10px; background: #1f2937; border-radius: 6px; font-size: 0.8125rem; }
+    .timeline-time { color: #9ca3af; white-space: nowrap; min-width: 80px; }
+    .timeline-type { font-weight: 500; color: #60a5fa; min-width: 100px; }
+    .timeline-message { color: #d1d5db; flex: 1; }
     .hidden { display: none !important; }
-    .error-banner { background: #fee2e2; border: 1px solid #ef4444; color: #991b1b; padding: 12px 16px; border-radius: 6px; margin-bottom: 16px; }
-    .success-banner { background: #d1fae5; border: 1px solid #22c55e; color: #065f46; padding: 12px 16px; border-radius: 6px; margin-bottom: 16px; }
-    .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid #f3f4f6; border-top-color: #2563eb; border-radius: 50%; animation: spin 0.8s linear infinite; margin-right: 8px; }
+    .error-banner { background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; padding: 12px 16px; border-radius: 6px; margin-bottom: 16px; }
+    .success-banner { background: #064e3b; border: 1px solid #22c55e; color: #6ee7b7; padding: 12px 16px; border-radius: 6px; margin-bottom: 16px; }
+    .readonly-banner { background: #1e3a5f; border: 1px solid #3b82f6; color: #93c5fd; padding: 12px 16px; border-radius: 6px; margin-bottom: 16px; font-size: 0.875rem; }
+    .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid #374151; border-top-color: #2563eb; border-radius: 50%; animation: spin 0.8s linear infinite; margin-right: 8px; }
     @keyframes spin { to { transform: rotate(360deg); } }
     .run-info { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
-    .run-info-item { background: #f3f4f6; padding: 8px 12px; border-radius: 6px; font-size: 0.8125rem; }
-    .run-info-label { color: #6b7280; font-weight: 500; }
-    .run-info-value { color: #1a1a1a; }
+    .run-info-item { background: #374151; padding: 8px 12px; border-radius: 6px; font-size: 0.8125rem; }
+    .run-info-label { color: #9ca3af; font-weight: 500; }
+    .run-info-value { color: #f3f4f6; }
     .dag-container { display: flex; flex-direction: column; gap: 8px; }
-    .dag-task { display: flex; align-items: center; gap: 12px; padding: 10px; background: #f9fafb; border-radius: 6px; }
+    .dag-task { display: flex; align-items: center; gap: 12px; padding: 10px; background: #1f2937; border-radius: 6px; }
     .dag-task-icon { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 600; color: white; }
     .dag-task-m0 { background: #2563eb; }
     .dag-task-m1 { background: #7c3aed; }
     .dag-task-m3 { background: #dc2626; }
     .dag-task-info { flex: 1; }
     .dag-task-name { font-weight: 500; }
-    .dag-task-role { font-size: 0.75rem; color: #6b7280; }
+    .dag-task-role { font-size: 0.75rem; color: #9ca3af; }
     .dag-task-status { font-size: 0.75rem; }
-    .dag-arrow { color: #d1d5db; font-size: 1.5rem; align-self: center; }
-    .sse-status { display: flex; align-items: center; gap: 8px; font-size: 0.75rem; color: #6b7280; }
+    .dag-arrow { color: #6b7280; font-size: 1.5rem; align-self: center; }
+    .sse-status { display: flex; align-items: center; gap: 8px; font-size: 0.75rem; color: #9ca3af; }
     .sse-status.connected .dot { background: #22c55e; }
     .sse-status .dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; }
-    .auth-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .auth-badge { background: #f59e0b; color: white; padding: 4px 12px; border-radius: 9999px; font-size: 0.75rem; font-weight: 500; }
-    .auth-badge.token-active { background: #22c55e; }
-    .token-input { padding: 8px 12px; border-radius: 6px; border: 1px solid #d1d5db; background: white; font-size: 0.875rem; width: 220px; }
+    .session-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .user-info { display: flex; align-items: center; gap: 8px; }
+    .user-avatar { width: 32px; height: 32px; border-radius: 50%; background: #7c3aed; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 0.875rem; color: white; }
+    .user-details { display: flex; flex-direction: column; }
+    .user-email { font-size: 0.875rem; font-weight: 500; color: #f3f4f6; }
+    .user-role { font-size: 0.7rem; color: #9ca3af; }
+    .role-badge { background: #374151; color: #f3f4f6; padding: 2px 8px; border-radius: 9999px; font-size: 0.7rem; font-weight: 500; text-transform: capitalize; }
+    .login-view { max-width: 400px; margin: 60px auto; padding: 32px; background: #1f2937; border-radius: 12px; box-shadow: 0 4px 24px rgba(0,0,0,0.4); }
+    .login-view h2 { font-size: 1.5rem; font-weight: 600; margin-bottom: 8px; color: #f3f4f6; }
+    .login-view .subtitle { color: #9ca3af; margin-bottom: 24px; }
+    .login-form { display: flex; flex-direction: column; gap: 16px; }
+    .form-group { display: flex; flex-direction: column; gap: 6px; }
+    .form-group label { font-size: 0.875rem; font-weight: 500; color: #d1d5db; }
+    .form-group input { padding: 12px 16px; border-radius: 8px; border: 1px solid #374151; background: #111827; color: #f3f4f6; font-size: 1rem; }
+    .form-group input:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,0.2); }
+    .login-error { background: #7f1d1d; border: 1px solid #ef4444; color: #fca5a5; padding: 12px 16px; border-radius: 8px; font-size: 0.875rem; }
+    .btn-block { width: 100%; padding: 14px; font-size: 1rem; }
+    .tab-bar { display: flex; gap: 8px; margin-bottom: 24px; flex-wrap: wrap; border-bottom: 1px solid #374151; padding-bottom: 8px; }
+    .tab-btn { padding: 8px 16px; border-radius: 6px 6px 0 0; border: 1px solid #374151; border-bottom: none; background: #111827; color: #9ca3af; cursor: pointer; font-weight: 500; font-size: 0.875rem; transition: all 0.2s; }
+    .tab-btn:hover { background: #1f2937; color: #f3f4f6; }
+    .tab-btn.active { background: #1f2937; color: #f3f4f6; border-color: #374151; border-bottom: 1px solid #1f2937; }
+    .tab-badge { background: #ef4444; color: white; padding: 1px 8px; border-radius: 9999px; font-size: 0.7rem; margin-left: 4px; }
+    .tab-badge:empty { display: none; }
+    .workflows-header h2 { font-size: 1.25rem; font-weight: 600; color: #f3f4f6; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .workspace-switcher { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+    .workspace-switcher label { font-size: 0.875rem; color: #9ca3af; font-weight: 500; }
+    .workspace-switcher select { padding: 8px 12px; border-radius: 6px; border: 1px solid #374151; background: #1f2937; color: #f3f4f6; font-size: 0.875rem; }
+    .workflows-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px; }
+    .blueprint-card { border: 1px solid #374151; border-radius: 6px; padding: 16px; margin-bottom: 12px; background: #111827; display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+    .blueprint-info h3 { font-size: 1rem; margin-bottom: 4px; color: #f3f4f6; }
+    .blueprint-meta { font-size: 0.8125rem; color: #9ca3af; margin-bottom: 4px; }
+    .project-row { border: 1px solid #374151; border-radius: 6px; padding: 12px 16px; margin-bottom: 10px; background: #111827; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    .project-info h3 { font-size: 0.95rem; margin-bottom: 4px; color: #f3f4f6; }
+    .project-meta { font-size: 0.8125rem; color: #9ca3af; margin-bottom: 2px; }
+    .empty-state { color: #9ca3af; text-align: center; padding: 40px; }
+    .approval-preview-json { font-family: monospace; font-size: 0.75rem; background: #111827; padding: 8px; border-radius: 4px; white-space: pre-wrap; word-break: break-all; margin-bottom: 16px; max-height: 240px; overflow: auto; border: 1px solid #374151; }
+    .sla-warned { color: #fbbf24; font-weight: 600; }
+    .approval-reason-input { padding: 8px 12px; border-radius: 6px; border: 1px solid #374151; background: #111827; color: #f3f4f6; font-size: 0.875rem; flex: 1; min-width: 160px; }
+    .version-badge { font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; background: #374151; color: #9ca3af; margin-left: 8px; vertical-align: middle; }
   </style>
 </head>
 <body>
   <div class="container">
-    <div class="top-bar">
-      <div class="top-bar-left">
-        <h1>DoddleOS Core Engine — Operator Console</h1>
-        <span class="model-badge" id="modelBadge">Model: gemini-3.5-flash-lite</span>
-        <span class="blueprint-badge" id="blueprintBadge"></span>
-      </div>
-      <div class="blueprint-selector">
-        <label for="blueprintSelect">Blueprint:</label>
-        <select id="blueprintSelect" onchange="updateBlueprintBadge(this.value)"></select>
-      </div>
-      <div class="budget-meter">
-        <div class="budget-text" id="budgetText">Spend: $0.00 / $10.00</div>
-        <div class="budget-bar">
-          <div class="budget-fill" id="budgetFill" style="width: 0%"></div>
+    <!-- Login View (shown when not authenticated) -->
+    <div id="loginView" class="login-view hidden">
+      <h2>DoddleOS Operator Console</h2>
+      <p class="subtitle">Sign in to access your workspace</p>
+      <div id="loginError" class="login-error hidden"></div>
+      <form class="login-form" id="loginForm">
+        <div class="form-group">
+          <label for="loginEmail">Email</label>
+          <input type="email" id="loginEmail" name="email" autocomplete="email" required placeholder="you@company.com" />
+        </div>
+        <div class="form-group">
+          <label for="loginPassword">Password</label>
+          <input type="password" id="loginPassword" name="password" autocomplete="current-password" required placeholder="••••••••" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+      </form>
+    </div>
+
+    <!-- Dashboard View (shown when authenticated) -->
+    <div id="dashboardView" class="hidden">
+      <div class="top-bar">
+        <div class="top-bar-left">
+          <h1>DoddleOS Core Engine — Operator Console</h1>
+          <span class="model-badge" id="modelBadge">Model: gemini-3.5-flash-lite</span>
+          <span class="blueprint-badge" id="blueprintBadge"></span>
+        </div>
+        <div class="blueprint-selector">
+          <label for="blueprintSelect">Blueprint:</label>
+          <select id="blueprintSelect" onchange="updateBlueprintBadge(this.value)"></select>
+        </div>
+        <div class="budget-meter">
+          <div class="budget-text" id="budgetText">Spend: $0.00 / $10.00</div>
+          <div class="budget-bar">
+            <div class="budget-fill" id="budgetFill" style="width: 0%"></div>
+          </div>
+        </div>
+        <div class="workspace-switcher">
+          <label for="workspaceSelect">Workspace:</label>
+          <select id="workspaceSelect" onchange="handleWorkspaceChange(this.value)"></select>
+        </div>
+        <button class="btn btn-primary" id="launchBtn" onclick="launchBlueprint()">Launch Blueprint</button>
+        <div class="sse-status" id="sseStatus"><span class="dot"></span> SSE: Connecting...</div>
+        <div class="session-bar">
+          <div class="user-info" id="userInfo"></div>
+          <button class="btn btn-secondary" onclick="signOut()">Sign Out</button>
         </div>
       </div>
-      <button class="btn btn-primary" id="launchBtn" onclick="launchBlueprint()">Launch Blueprint</button>
-      <div class="sse-status" id="sseStatus"><span class="dot"></span> SSE: Connecting...</div>
-      <div class="auth-bar">
-        <span class="auth-badge" id="authBadge">Auth: Dev Approver (local)</span>
-        <input type="password" id="tokenInput" class="token-input" placeholder="Paste JWT Bearer token..." />
-        <button class="btn btn-primary" onclick="saveToken()">Save</button>
-        <button class="btn btn-danger" onclick="clearToken()">Clear</button>
-      </div>
-    </div>
 
-    <div id="errorBanner" class="error-banner hidden"></div>
-    <div id="successBanner" class="success-banner hidden"></div>
-
-    <div class="grid">
-      <div class="panel">
-        <h2>Task DAG Progression</h2>
-        <div id="runInfo" class="run-info hidden"></div>
-        <div class="dag-container" id="dagContainer"></div>
-        <div id="noRunMessage" style="color: #9ca3af; text-align: center; padding: 40px;">No active project. Select a blueprint and click "Launch Blueprint" to start.</div>
+      <div class="tab-bar">
+        <button class="tab-btn active" id="tab-btn-console" onclick="switchTab('console')">Live Console</button>
+        <button class="tab-btn" id="tab-btn-workflows" onclick="switchTab('workflows')">Workflows</button>
+        <button class="tab-btn" id="tab-btn-approvals" onclick="switchTab('approvals')">Approvals <span class="tab-badge" id="approvalsBadge"></span></button>
+        <button class="tab-btn" id="tab-btn-files" onclick="switchTab('files')">Files</button>
+        <button class="tab-btn" id="tab-btn-keys" onclick="switchTab('keys')">Keys</button>
       </div>
 
-      <div class="panel">
-        <h2>Live Tool Executions</h2>
-        <div id="toolCards"></div>
-        <div id="noToolMessage" style="color: #9ca3af; text-align: center; padding: 20px;">No tool executions yet.</div>
-      </div>
-    </div>
+      <div id="readonlyBanner" class="readonly-banner hidden"></div>
 
-    <div class="grid">
-      <div class="panel">
-        <h2>SHA-256 Approval Gate</h2>
-        <div id="approvalCard" class="hidden"></div>
-        <div id="noApprovalMessage" style="color: #9ca3af; text-align: center; padding: 40px;">No pending approval. Run a project to trigger an M3 action.</div>
+      <div id="errorBanner" class="error-banner hidden"></div>
+      <div id="successBanner" class="success-banner hidden"></div>
+
+      <div id="tab-console" class="tab-panel active">
+      <div class="grid">
+        <div class="panel">
+          <h2>Task DAG Progression</h2>
+          <div id="runInfo" class="run-info hidden"></div>
+          <div class="dag-container" id="dagContainer"></div>
+          <div id="noRunMessage" style="color: #9ca3af; text-align: center; padding: 40px;">No active project. Select a blueprint and click "Launch Blueprint" to start.</div>
+        </div>
+
+        <div class="panel">
+          <h2>Live Tool Executions</h2>
+          <div id="toolCards"></div>
+          <div id="noToolMessage" style="color: #9ca3af; text-align: center; padding: 20px;">No tool executions yet.</div>
+        </div>
       </div>
 
-      <div class="panel">
-        <h2>Audit Logs & Execution Timeline</h2>
-        <div class="timeline" id="timeline"></div>
-        <div id="noTimelineMessage" style="color: #9ca3af; text-align: center; padding: 20px;">No events yet.</div>
+      <div class="grid">
+        <div class="panel">
+          <h2>SHA-256 Approval Gate</h2>
+          <div id="approvalCard" class="hidden"></div>
+          <div id="noApprovalMessage" style="color: #9ca3af; text-align: center; padding: 40px;">No pending approval. Run a project to trigger an M3 action.</div>
+        </div>
+
+        <div class="panel">
+          <h2>Audit Logs & Execution Timeline</h2>
+          <div class="timeline" id="timeline"></div>
+          <div id="noTimelineMessage" style="color: #9ca3af; text-align: center; padding: 20px;">No events yet.</div>
+        </div>
+      </div>
+      </div>
+
+      <div id="tab-workflows" class="tab-panel">
+        <div class="workflows-header">
+          <h2>Workflows</h2>
+          <button class="btn btn-secondary" id="workflowsRefreshBtn" onclick="loadWorkflows()">Refresh</button>
+        </div>
+        <div class="panel" style="margin-bottom: 16px;">
+          <h2>Blueprints</h2>
+          <div id="workflowsBlueprints"></div>
+        </div>
+        <div class="panel">
+          <h2>Recent Projects & Runs</h2>
+          <div id="workflowsProjects"></div>
+        </div>
+      </div>
+
+      <div id="tab-approvals" class="tab-panel">
+        <div class="panel">
+          <h2>Approvals</h2>
+          <div class="workflows-header" style="margin-bottom: 16px;">
+            <label for="approvalStatusFilter">Status:</label>
+            <select id="approvalStatusFilter" onchange="loadApprovals(this.value)">
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="rejected">Rejected</option>
+              <option value="expired">Expired</option>
+              <option value="all">All</option>
+            </select>
+            <button class="btn btn-secondary" onclick="loadApprovals(currentApprovalStatusFilter)">Refresh</button>
+          </div>
+          <div id="approvalsList"></div>
+        </div>
+      </div>
+
+      <div id="tab-files" class="tab-panel">
+        <div class="workflows-header">
+          <h2>Files</h2>
+          <button class="btn btn-secondary" id="filesRefreshBtn" onclick="loadArtifacts()">Refresh</button>
+        </div>
+        <div class="panel">
+          <h2>Generated Files</h2>
+          <div id="artifactsList"></div>
+        </div>
+      </div>
+
+      <div id="tab-keys" class="tab-panel">
+        <div class="panel" style="margin-bottom: 16px;">
+          <h2>Saved Secret Providers</h2>
+          <div id="secretsList"></div>
+        </div>
+        <div class="panel">
+          <h2>Save External App Key</h2>
+          <div id="keysReadonlyNote" class="readonly-banner hidden"></div>
+          <form id="secretForm" class="login-form">
+            <div class="form-group">
+              <label for="secretProvider">Provider</label>
+              <input type="text" id="secretProvider" placeholder="e.g., openai" />
+            </div>
+            <div class="form-group">
+              <label for="secretAccessToken">Access Token / API Key</label>
+              <input type="password" id="secretAccessToken" />
+            </div>
+            <div class="form-group">
+              <label for="secretRefreshToken">Refresh Token (optional)</label>
+              <input type="password" id="secretRefreshToken" />
+            </div>
+            <button type="submit" class="btn btn-primary">Save Key</button>
+          </form>
+        </div>
       </div>
     </div>
   </div>
 
   <script>
-    let currentProjectId = null;
-    let currentRunId = null;
-    let currentApprovalId = null;
-    let currentPreviewJson = null;
-    let currentApproverId = null;
+    // ---------- Session State ----------
+    let session = {
+      accessToken: null,
+      refreshToken: null,
+      expiresAt: 0,
+      user: null
+    };
+
+    function loadSession() {
+      try {
+        const stored = sessionStorage.getItem('doddle_session');
+        if (stored) {
+          session = JSON.parse(stored);
+        }
+      } catch { /* ignore */ }
+    }
+
+    function saveSession() {
+      sessionStorage.setItem('doddle_session', JSON.stringify(session));
+    }
+
+    function clearSession() {
+      session = { accessToken: null, refreshToken: null, expiresAt: 0, user: null };
+      sessionStorage.removeItem('doddle_session');
+    }
+
+    function isTokenExpiringSoon() {
+      return session.expiresAt - Date.now() < 60 * 1000; // within 60s
+    }
+
+    // ---------- Single-flight refresh promise ----------
+    let refreshPromise = null;
+
+    async function refreshAccessToken() {
+      if (refreshPromise) return refreshPromise;
+      if (!session.refreshToken) return false;
+
+      refreshPromise = (async () => {
+        try {
+          const res = await fetch('/api/v1/auth/refresh', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refreshToken: session.refreshToken })
+          });
+          if (!res.ok) throw new Error('Refresh failed');
+          const data = await res.json();
+          session.accessToken = data.accessToken;
+          session.refreshToken = data.refreshToken;
+          session.expiresAt = Date.now() + (data.expiresIn || 3600) * 1000;
+          saveSession();
+          return true;
+        } catch {
+          return false;
+        } finally {
+          refreshPromise = null;
+        }
+      })();
+      return refreshPromise;
+    }
+
+    // ---------- Central API fetch with auto-refresh ----------
+    async function apiFetch(url, options = {}) {
+      if (!session.accessToken) return { ok: false, status: 401, data: null };
+
+      // Proactive refresh if expiring soon
+      if (isTokenExpiringSoon()) {
+        await refreshAccessToken();
+      }
+
+      const makeRequest = async () => {
+        const headers = {
+          ...(options.headers || {}),
+          'Authorization': \`Bearer \${session.accessToken}\`
+        };
+        return fetch(url, { ...options, headers });
+      };
+
+      let res = await makeRequest();
+
+      // If 401, try one-time refresh and retry
+      if (res.status === 401) {
+        const refreshed = await refreshAccessToken();
+        if (refreshed) {
+          res = await makeRequest();
+        }
+      }
+
+      // If still 401 after refresh attempt -> session expired
+      if (res.status === 401) {
+        handleSessionExpired();
+        return { ok: false, status: 401, data: null };
+      }
+
+      let data = null;
+      try { data = await res.json(); } catch { /* ignore */ }
+      return { ok: res.ok, status: res.status, data };
+    }
+
+    function handleSessionExpired() {
+      clearSession();
+      closeSSE();
+      showLoginView('Session expired — please sign in again');
+    }
+
+    // ---------- UI Helpers ----------
+    function showError(msg) {
+      const el = document.getElementById('errorBanner');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 8000);
+    }
+
+    function showSuccess(msg) {
+      const el = document.getElementById('successBanner');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 5000);
+    }
+
+    function setButtonLoading(btnId, loading, originalText) {
+      const btn = document.getElementById(btnId);
+      if (loading) {
+        btn.disabled = true;
+        btn.dataset.originalText = btn.textContent;
+        btn.innerHTML = '<span class="spinner"></span>Loading...';
+      } else {
+        btn.disabled = false;
+        btn.textContent = btn.dataset.originalText || 'Launch Blueprint';
+      }
+    }
+
+    function setSSEStatus(connected) {
+      const el = document.getElementById('sseStatus');
+      if (connected) {
+        el.innerHTML = '<span class="dot"></span> SSE: Live';
+        el.classList.add('connected');
+      } else {
+        el.innerHTML = '<span class="dot"></span> SSE: Disconnected';
+        el.classList.remove('connected');
+      }
+    }
+
+    function showLoginView(errorMsg = '') {
+      document.getElementById('dashboardView').classList.add('hidden');
+      const loginView = document.getElementById('loginView');
+      loginView.classList.remove('hidden');
+      if (errorMsg) {
+        const errEl = document.getElementById('loginError');
+        errEl.textContent = errorMsg;
+        errEl.classList.remove('hidden');
+      } else {
+        document.getElementById('loginError').classList.add('hidden');
+      }
+    }
+
+    function showDashboardView() {
+      document.getElementById('loginView').classList.add('hidden');
+      document.getElementById('dashboardView').classList.remove('hidden');
+    }
+
+    function updateUserInfo() {
+      if (!session.user) return;
+      const container = document.getElementById('userInfo');
+      while (container.firstChild) {
+        container.removeChild(container.firstChild);
+      }
+      const initials = session.user.email?.slice(0, 2).toUpperCase() || '??';
+      const avatar = document.createElement('div');
+      avatar.className = 'user-avatar';
+      avatar.textContent = initials;
+      const details = document.createElement('div');
+      details.className = 'user-details';
+      const emailDiv = document.createElement('div');
+      emailDiv.className = 'user-email';
+      emailDiv.textContent = session.user.email;
+      const roleDiv = document.createElement('div');
+      roleDiv.className = 'user-role';
+      const roleBadge = document.createElement('span');
+      roleBadge.className = 'role-badge';
+      roleBadge.textContent = activeWorkspaceRole || session.user.role;
+      roleDiv.appendChild(roleBadge);
+      details.appendChild(emailDiv);
+      details.appendChild(roleDiv);
+      container.appendChild(avatar);
+      container.appendChild(details);
+    }
+
+    // ---------- Auth ----------
+    async function handleLogin(e) {
+      e.preventDefault();
+      const form = e.target;
+      const email = form.email.value.trim();
+      const password = form.password.value;
+
+      if (!email || !password) return;
+
+      const submitBtn = form.querySelector('button[type="submit"]');
+      const originalText = submitBtn.textContent;
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = '<span class="spinner"></span>Signing in...';
+
+      try {
+        const res = await fetch('/api/v1/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Login failed');
+
+        session.accessToken = data.accessToken;
+        session.refreshToken = data.refreshToken;
+        session.expiresAt = Date.now() + (data.expiresIn || 3600) * 1000;
+        session.user = data.user;
+        saveSession();
+
+        showDashboardView();
+        await initDashboard();
+      } catch (err) {
+        const errEl = document.getElementById('loginError');
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalText;
+      }
+    }
+
+    function signOut() {
+      closeSSE();
+      clearSession();
+      showLoginView();
+    }
+
+    // ---------- SSE ----------
     let eventSource = null;
     let sseReconnectTimer = null;
     let sseReconnectDelay = 1000;
@@ -438,127 +813,13 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       sseReconnectDelay = Math.min(sseReconnectDelay * 2, SSE_MAX_RECONNECT_DELAY);
     }
 
-    const DEV_AUTH_ENABLED = ${isDevAuthEnabled()};
-    const DEV_APPROVER_ID = 'ac9a588f-595f-4e00-9769-2365de32d473';
-    function getAuthHeaders(extra = {}) {
-      const token = localStorage.getItem('doddle_auth_token')?.trim();
-      const auth = token
-        ? { Authorization: \`Bearer \${token}\` }
-        : (DEV_AUTH_ENABLED ? { 'x-dev-user-id': DEV_APPROVER_ID } : {});
-      return { ...auth, ...extra };
-    }
-    function updateAuthBadge() {
-      const badge = document.getElementById('authBadge');
-      const token = localStorage.getItem('doddle_auth_token')?.trim();
-      if (token) {
-        badge.textContent = 'Auth: Bearer Token';
-        badge.classList.add('token-active');
-      } else {
-        badge.textContent = 'Auth: Dev Approver (local)';
-        badge.classList.remove('token-active');
+    function closeSSE() {
+      clearSSEReconnectTimer();
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
       }
-    }
-    function saveToken() {
-      const input = document.getElementById('tokenInput');
-      const token = input.value.trim();
-      if (token) {
-        localStorage.setItem('doddle_auth_token', token);
-        input.value = '';
-      }
-      updateAuthBadge();
-    }
-    function clearToken() {
-      localStorage.removeItem('doddle_auth_token');
-      document.getElementById('tokenInput').value = '';
-      updateAuthBadge();
-    }
-
-    function showError(msg) {
-      const el = document.getElementById('errorBanner');
-      el.textContent = msg;
-      el.classList.remove('hidden');
-      setTimeout(() => el.classList.add('hidden'), 8000);
-    }
-
-    function showSuccess(msg) {
-      const el = document.getElementById('successBanner');
-      el.textContent = msg;
-      el.classList.remove('hidden');
-      setTimeout(() => el.classList.add('hidden'), 5000);
-    }
-
-    function setButtonLoading(btnId, loading, originalText) {
-      const btn = document.getElementById(btnId);
-      if (loading) {
-        btn.disabled = true;
-        btn.dataset.originalText = btn.textContent;
-        btn.innerHTML = '<span class="spinner"></span>Launching...';
-      } else {
-        btn.disabled = false;
-        btn.textContent = btn.dataset.originalText || 'Launch Blueprint';
-      }
-    }
-
-    function setSSEStatus(connected) {
-      const el = document.getElementById('sseStatus');
-      if (connected) {
-        el.innerHTML = '<span class="dot"></span> SSE: Live';
-        el.classList.add('connected');
-      } else {
-        el.innerHTML = '<span class="dot"></span> SSE: Disconnected';
-        el.classList.remove('connected');
-      }
-    }
-
-    async function loadBlueprints() {
-      try {
-        const res = await fetch('/api/v1/blueprints', { headers: getAuthHeaders() });
-        const data = await res.json();
-        const select = document.getElementById('blueprintSelect');
-        select.innerHTML = '';
-        data.blueprints.forEach(bp => {
-          const opt = document.createElement('option');
-          opt.value = bp.key;
-          opt.textContent = bp.name + ' (' + bp.vertical_slug + ')';
-          select.appendChild(opt);
-        });
-        // Set badge from selected
-        updateBlueprintBadge(select.value);
-      } catch (e) {
-        showError('Failed to load blueprints: ' + e.message);
-      }
-    }
-
-    function updateBlueprintBadge(key) {
-      const badge = document.getElementById('blueprintBadge');
-      const select = document.getElementById('blueprintSelect');
-      const opt = select.options[select.selectedIndex];
-      badge.textContent = opt ? opt.textContent : key;
-    }
-
-    async function launchBlueprint() {
-      const blueprintKey = document.getElementById('blueprintSelect').value;
-      updateBlueprintBadge(blueprintKey);
-      setButtonLoading('launchBtn', true);
-      try {
-        const res = await fetch('/api/v1/projects/launch', { 
-          method: 'POST', 
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ blueprintKey })
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to launch blueprint');
-        currentProjectId = data.projectId;
-        currentRunId = data.runId;
-        currentApproverId = data.approverId;
-        showSuccess('Blueprint launched! Connecting to event stream...');
-        clearSSEReconnectTimer();
-        connectSSE();
-      } catch (e) {
-        showError(e.message);
-      } finally {
-        setButtonLoading('launchBtn', false);
-      }
+      setSSEStatus(false);
     }
 
     async function connectSSE() {
@@ -571,13 +832,9 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
       let ticket;
       try {
-        const res = await fetch(\`/api/v1/projects/\${currentProjectId}/stream-ticket\`, {
-          method: 'POST',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' })
-        });
-        if (!res.ok) throw new Error('Ticket request failed: ' + res.status);
-        const data = await res.json();
-        ticket = data.ticket;
+        const result = await apiFetch(\`/api/v1/projects/\${currentProjectId}/stream-ticket\`, { method: 'POST' });
+        if (!result.ok) throw new Error('Ticket request failed: ' + result.status);
+        ticket = result.data?.ticket;
       } catch (e) {
         setSSEStatus(false);
         console.error('SSE ticket error:', e);
@@ -614,14 +871,666 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       };
     }
 
+    // ---------- Dashboard State ----------
+    let currentProjectId = null;
+    let currentRunId = null;
+    let currentApprovalId = null;
+    let currentPreviewJson = null;
+    let currentApproverId = null;
+    let activeWorkspaceId = null;
+    let activeWorkspaceRole = null;
+
+    // ---------- Role helpers ----------
+    function getWorkspaceRole() {
+      return activeWorkspaceRole || session.user?.role || 'viewer';
+    }
+
+    function canManageWorkspace() {
+      return ['owner', 'admin'].includes(getWorkspaceRole());
+    }
+
+    function canApprove() {
+      return ['owner', 'admin', 'approver'].includes(getWorkspaceRole());
+    }
+
+    function canLaunch() {
+      return ['owner', 'admin', 'approver', 'member'].includes(getWorkspaceRole());
+    }
+
+    function applyRoleGating() {
+      const role = getWorkspaceRole();
+      const readonly = role === 'viewer';
+
+      // 1. Read-only banner below tab bar
+      const banner = document.getElementById('readonlyBanner');
+      if (banner) {
+        while (banner.firstChild) banner.removeChild(banner.firstChild);
+        if (readonly) {
+          const span = document.createElement('span');
+          span.textContent = 'Read-only view (viewer) — you can inspect runs, files, keys, and approvals, but cannot launch workflows, approve requests, or change workspace settings.';
+          banner.appendChild(span);
+          banner.classList.remove('hidden');
+        } else {
+          banner.classList.add('hidden');
+        }
+      }
+
+      // 2. Top bar launch button
+      const launchBtn = document.getElementById('launchBtn');
+      if (launchBtn) {
+        if (!canLaunch()) {
+          launchBtn.disabled = true;
+          launchBtn.style.display = 'none';
+        } else {
+          launchBtn.disabled = false;
+          launchBtn.style.display = '';
+        }
+      }
+
+      // 3. Keys tab: secret form visibility
+      const secretForm = document.getElementById('secretForm');
+      if (secretForm) {
+        secretForm.style.display = canManageWorkspace() ? '' : 'none';
+      }
+
+      // 4. Keys tab read-only note
+      const keysNote = document.getElementById('keysReadonlyNote');
+      if (keysNote) {
+        while (keysNote.firstChild) keysNote.removeChild(keysNote.firstChild);
+        if (!canManageWorkspace()) {
+          const span = document.createElement('span');
+          span.textContent = 'Read-only — only workspace owners and admins can add or delete workspace keys.';
+          keysNote.appendChild(span);
+          keysNote.classList.remove('hidden');
+        } else {
+          keysNote.classList.add('hidden');
+        }
+      }
+    }
+
+    function loadWorkspaces() {
+      const wsSelect = document.getElementById('workspaceSelect');
+      while (wsSelect.firstChild) wsSelect.removeChild(wsSelect.firstChild);
+      const workspaces = session.user?.workspaces || [];
+      if (workspaces.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = '—';
+        wsSelect.appendChild(opt);
+        activeWorkspaceId = null;
+        activeWorkspaceRole = session.user?.role || null;
+        updateUserInfo();
+        return;
+      }
+      workspaces.forEach((w) => {
+        const opt = document.createElement('option');
+        opt.value = w.id;
+        opt.textContent = w.name + ' (' + w.slug + ')';
+        opt.setAttribute('data-role', w.role || '');
+        wsSelect.appendChild(opt);
+      });
+      const preferred = workspaces.find(w => w.slug === 'core-ws');
+      const chosen = preferred || workspaces[0];
+      activeWorkspaceId = chosen.id;
+      activeWorkspaceRole = chosen.role;
+      wsSelect.value = chosen.id;
+      updateUserInfo();
+    }
+
+    function handleWorkspaceChange(wsId) {
+      if (activeWorkspaceId === wsId) return;
+      const opt = Array.from(document.getElementById('workspaceSelect').options).find(o => o.value === wsId);
+      if (!opt) return;
+      activeWorkspaceId = wsId;
+      activeWorkspaceRole = opt.getAttribute('data-role') || session.user.role;
+      updateUserInfo();
+      applyRoleGating();
+      closeSSE();
+      currentProjectId = null;
+      currentRunId = null;
+      const activeBtn = document.querySelector('.tab-btn.active');
+      const activeTab = activeBtn ? activeBtn.id.replace('tab-btn-', '') : 'console';
+      switchTab(activeTab);
+      refreshApprovalsBadge();
+    }
+
+    function switchTab(tabName) {
+      applyRoleGating();
+      // Update tab buttons
+      document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+      const activeBtn = document.getElementById('tab-btn-' + tabName);
+      if (activeBtn) activeBtn.classList.add('active');
+      // Update tab panels
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+      const activePanel = document.getElementById('tab-' + tabName);
+      if (activePanel) activePanel.classList.add('active');
+      // If switching to console and no project, reset state
+      if (tabName === 'console' && !currentProjectId) {
+        currentProjectId = null;
+        currentRunId = null;
+        currentApprovalId = null;
+      }
+      // Load appropriate tab data
+      if (tabName === 'workflows') {
+        loadWorkflows();
+      } else if (tabName === 'approvals') {
+        loadApprovals();
+      } else if (tabName === 'files') {
+        loadArtifacts();
+      } else if (tabName === 'keys') {
+        loadSecrets();
+      }
+    }
+
+    async function loadBlueprints() {
+      const result = await apiFetch('/api/v1/blueprints');
+      if (!result.ok) return showError('Failed to load blueprints');
+      const select = document.getElementById('blueprintSelect');
+      select.innerHTML = '';
+      result.data?.blueprints?.forEach(bp => {
+        const opt = document.createElement('option');
+        opt.value = bp.key;
+        opt.textContent = bp.name + ' (' + (bp.vertical_slug || '') + ')';
+        select.appendChild(opt);
+      });
+      updateBlueprintBadge(select.value);
+    }
+
+    function updateBlueprintBadge(key) {
+      const badge = document.getElementById('blueprintBadge');
+      const select = document.getElementById('blueprintSelect');
+      const opt = select.options[select.selectedIndex];
+      badge.textContent = opt ? opt.textContent : key;
+    }
+
+    async function launchBlueprint() {
+      const blueprintKey = document.getElementById('blueprintSelect').value;
+      updateBlueprintBadge(blueprintKey);
+      setButtonLoading('launchBtn', true);
+      try {
+        const result = await apiFetch('/api/v1/projects/launch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ blueprintKey, workspaceId: activeWorkspaceId })
+        });
+        if (!result.ok) throw new Error(result.data?.error || 'Failed to launch blueprint');
+        currentProjectId = result.data?.projectId;
+        currentRunId = result.data?.runId;
+        currentApproverId = result.data?.approverId;
+        showSuccess('Blueprint launched! Connecting to event stream...');
+        clearSSEReconnectTimer();
+        connectSSE();
+      } catch (e) {
+        showError(e.message);
+      } finally {
+        setButtonLoading('launchBtn', false);
+      }
+    }
+
+    async function loadWorkflows() {
+      const blueprintContainer = document.getElementById('workflowsBlueprints');
+      const projectContainer = document.getElementById('workflowsProjects');
+      while (blueprintContainer.firstChild) blueprintContainer.removeChild(blueprintContainer.firstChild);
+      while (projectContainer.firstChild) projectContainer.removeChild(projectContainer.firstChild);
+
+      const bpResult = await apiFetch('/api/v1/blueprints');
+      if (!bpResult.ok) {
+        showError('Failed to load blueprints');
+        return;
+      }
+      const bps = bpResult.data?.blueprints || [];
+      const filtered = bps.filter(b => !b.workspace_id || b.workspace_id === activeWorkspaceId);
+      if (filtered.length === 0) {
+        const el = document.createElement('div');
+        el.className = 'empty-state';
+        el.textContent = 'No blueprints available.';
+        blueprintContainer.appendChild(el);
+      } else {
+        filtered.forEach(bp => {
+          const card = document.createElement('div');
+          card.className = 'blueprint-card';
+          const info = document.createElement('div');
+          info.className = 'blueprint-info';
+          const h3 = document.createElement('h3');
+          h3.textContent = bp.name || bp.key || '(unnamed)';
+          info.appendChild(h3);
+          const meta = document.createElement('div');
+          meta.className = 'blueprint-meta';
+          meta.textContent = 'Key: ' + (bp.key || '—') + ' | Version: ' + (bp.version || '—') + ' | Vertical: ' + (bp.vertical_slug || '—');
+          info.appendChild(meta);
+          card.appendChild(info);
+          const btn = document.createElement('button');
+          btn.className = 'btn btn-primary';
+          btn.textContent = 'Launch';
+          if (!canLaunch()) {
+            btn.disabled = true;
+            btn.style.display = 'none';
+          }
+          btn.onclick = () => launchBlueprintByKey(bp.key);
+          card.appendChild(btn);
+          blueprintContainer.appendChild(card);
+        });
+      }
+
+      const projectsUrl = activeWorkspaceId ? '/api/v1/projects?workspaceId=' + encodeURIComponent(activeWorkspaceId) : '/api/v1/projects';
+      const projResult = await apiFetch(projectsUrl);
+      if (!projResult.ok) {
+        showError('Failed to load projects');
+        return;
+      }
+      const projects = projResult.data?.projects || [];
+      if (projects.length === 0) {
+        const el = document.createElement('div');
+        el.className = 'empty-state';
+        el.textContent = 'No projects yet.';
+        projectContainer.appendChild(el);
+      } else {
+        projects.forEach(p => {
+          const row = document.createElement('div');
+          row.className = 'project-row';
+          const info = document.createElement('div');
+          info.className = 'project-info';
+          const h3 = document.createElement('h3');
+          h3.textContent = p.name || '(unnamed)';
+          info.appendChild(h3);
+          const meta = document.createElement('div');
+          meta.className = 'project-meta';
+          let metaText = 'Blueprint: ' + (p.blueprint_key || '—') + ' | Created: ' + (p.created_at ? new Date(p.created_at).toLocaleString() : '—');
+          if (p.active_run) {
+            metaText += ' | Run: ' + (p.active_run.status || 'unknown') + ' (' + (p.active_run.current_step || 0) + '/' + (p.active_run.total_steps || 0) + ')';
+          }
+          meta.textContent = metaText;
+          info.appendChild(meta);
+          row.appendChild(info);
+          const btn = document.createElement('button');
+          btn.className = 'btn btn-primary';
+          btn.textContent = 'Open Live Console';
+          btn.onclick = () => openProject(p);
+          row.appendChild(btn);
+          projectContainer.appendChild(row);
+        });
+      }
+    }
+
+    async function launchBlueprintByKey(blueprintKey) {
+      try {
+        const result = await apiFetch('/api/v1/projects/launch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ blueprintKey, workspaceId: activeWorkspaceId })
+        });
+        if (!result.ok) throw new Error(result.data?.error || 'Failed to launch blueprint');
+        currentProjectId = result.data?.projectId;
+        currentRunId = result.data?.runId;
+        currentApproverId = result.data?.approverId;
+        showSuccess('Blueprint launched! Connecting to event stream...');
+        clearSSEReconnectTimer();
+        switchTab('console');
+        await fetchProjectState();
+        connectSSE();
+      } catch (e) {
+        showError(e.message);
+      }
+    }
+
+    async function openProject(project) {
+      currentProjectId = project.id;
+      if (project.active_run && project.active_run.id) {
+        currentRunId = project.active_run.id;
+      }
+      showSuccess('Opening Live Console...');
+      switchTab('console');
+      await fetchProjectState();
+      connectSSE();
+    }
+
+    // ---------- Approvals Tab ----------
+    function getApprovalStatusFilter() {
+      const el = document.getElementById('approvalStatusFilter');
+      return el ? el.value : 'pending';
+    }
+
+    async function refreshApprovalsBadge() {
+      const badge = document.getElementById('approvalsBadge');
+      if (!activeWorkspaceId) {
+        badge.textContent = '';
+        return;
+      }
+      const url = '/api/v1/workspaces/' + encodeURIComponent(activeWorkspaceId) + '/approvals?status=pending';
+      const result = await apiFetch(url);
+      if (!result.ok) {
+        badge.textContent = '';
+        return;
+      }
+      const count = (result.data?.approvals || []).length;
+      badge.textContent = count > 0 ? String(count) : '';
+    }
+
+    async function loadApprovals(statusFilter) {
+      if (statusFilter === undefined || statusFilter === null) {
+        statusFilter = getApprovalStatusFilter();
+      }
+      const wsId = activeWorkspaceId;
+      if (!wsId) return;
+      let url = '/api/v1/workspaces/' + encodeURIComponent(wsId) + '/approvals';
+      if (statusFilter && statusFilter !== 'all') {
+        url += '?status=' + encodeURIComponent(statusFilter);
+      }
+      const result = await apiFetch(url);
+      const listEl = document.getElementById('approvalsList');
+      while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+      if (!result.ok) {
+        showError('Failed to load approvals');
+        return;
+      }
+      const approvals = result.data?.approvals || [];
+      if (approvals.length === 0) {
+        const el = document.createElement('div');
+        el.className = 'empty-state';
+        el.textContent = 'No approvals found.';
+        listEl.appendChild(el);
+        return;
+      }
+      approvals.forEach(a => {
+        listEl.appendChild(buildApprovalCard(a));
+      });
+    }
+
+    function buildApprovalCard(a) {
+      const card = document.createElement('div');
+      card.className = 'approval-card';
+      card.style.marginBottom = '16px';
+
+      const header = document.createElement('div');
+      header.className = 'approval-header';
+      const title = document.createElement('span');
+      title.className = 'approval-title';
+      title.textContent = a.title || '(untitled)';
+      header.appendChild(title);
+      const statusBadge = document.createElement('span');
+      statusBadge.className = 'status-badge status-' + (a.status || '');
+      statusBadge.textContent = a.status || 'unknown';
+      header.appendChild(statusBadge);
+      card.appendChild(header);
+
+      const details = document.createElement('div');
+      details.className = 'approval-details';
+      const addRow = (labelText, valueNode) => {
+        const r = document.createElement('div');
+        r.className = 'approval-detail-row';
+        const l = document.createElement('span');
+        l.className = 'approval-label';
+        l.textContent = labelText + ':';
+        r.appendChild(l);
+        r.appendChild(valueNode);
+        details.appendChild(r);
+      };
+      const textValue = (text) => {
+        const v = document.createElement('span');
+        v.className = 'approval-value';
+        v.textContent = text || 'N/A';
+        return v;
+      };
+
+      addRow('Kind', textValue(a.kind));
+      addRow('Project', textValue(a.projectName));
+      
+      const slaValue = document.createElement('span');
+      slaValue.className = 'approval-value' + (a.slaWarnedAt ? ' sla-warned' : '');
+      slaValue.textContent = a.slaExpiresAt ? new Date(a.slaExpiresAt).toLocaleString() : 'N/A';
+      addRow('SLA expires', slaValue);
+      
+      const hashText = a.previewHash || '';
+      addRow('Preview hash', textValue(hashText.length > 16 ? hashText.slice(0, 16) + '…' : hashText));
+      
+      card.appendChild(details);
+
+      const preLabel = document.createElement('div');
+      preLabel.className = 'approval-hash';
+      const strong = document.createElement('strong');
+      strong.textContent = 'Preview JSON:';
+      preLabel.appendChild(strong);
+      card.appendChild(preLabel);
+      const pre = document.createElement('pre');
+      pre.className = 'approval-preview-json';
+      pre.textContent = JSON.stringify(a.previewJson, null, 2);
+      card.appendChild(pre);
+
+      if (a.status === 'pending') {
+        if (!canApprove()) {
+          // Read-only: show note instead of action buttons
+          const note = document.createElement('span');
+          note.textContent = 'Read-only — only workspace owners, admins, or approvers can decide pending requests.';
+          card.appendChild(note);
+        } else {
+          const actions = document.createElement('div');
+          actions.className = 'approval-actions';
+          const reasonInput = document.createElement('input');
+          reasonInput.type = 'text';
+          reasonInput.id = 'approval-reason-' + a.id;
+          reasonInput.placeholder = 'Reason (optional)';
+          reasonInput.className = 'approval-reason-input';
+          actions.appendChild(reasonInput);
+          const approveBtn = document.createElement('button');
+          approveBtn.className = 'btn btn-success approval-action-btn';
+          approveBtn.textContent = 'Approve';
+          approveBtn.onclick = () => decideApprovalById(a, 'approved', approveBtn);
+          actions.appendChild(approveBtn);
+          const rejectBtn = document.createElement('button');
+          rejectBtn.className = 'btn btn-danger approval-action-btn';
+          rejectBtn.textContent = 'Reject';
+          rejectBtn.onclick = () => decideApprovalById(a, 'rejected', rejectBtn);
+          actions.appendChild(rejectBtn);
+          card.appendChild(actions);
+        }
+      }
+
+      const openRunBtn = document.createElement('button');
+      openRunBtn.className = 'btn btn-primary';
+      openRunBtn.textContent = 'Open Run';
+      openRunBtn.onclick = () => openProject({ id: a.projectId });
+      const actionsDiv = document.createElement('div');
+      actionsDiv.className = 'approval-actions';
+      actionsDiv.style.marginTop = '12px';
+      actionsDiv.appendChild(openRunBtn);
+      card.appendChild(actionsDiv);
+
+      return card;
+    }
+
+    async function decideApprovalById(a, decision, btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const reasonInput = document.getElementById('approval-reason-' + a.id);
+        const reason = reasonInput && reasonInput.value.trim() ? reasonInput.value.trim() : undefined;
+        const body = { decision, submittedPreviewJson: a.previewJson };
+        if (reason) body.reason = reason;
+        const result = await apiFetch('/api/v1/approvals/' + encodeURIComponent(a.id) + '/decide', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        if (!result.ok) throw new Error(result.data?.error || ('Failed to ' + decision + ' approval'));
+        showSuccess('Approval ' + decision);
+        await loadApprovals();
+        await refreshApprovalsBadge();
+      } catch (e) {
+        showError(e.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    // ---------- Files Tab ----------
+    function formatBytes(bytes) {
+      if (bytes === null || bytes === undefined) return 'N/A';
+      const n = Number(bytes);
+      if (Number.isNaN(n)) return 'N/A';
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+      return (n / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
+    }
+
+    async function loadArtifacts() {
+      const wsId = activeWorkspaceId;
+      if (!wsId) return;
+      const url = '/api/v1/workspaces/' + encodeURIComponent(wsId) + '/artifacts';
+      const result = await apiFetch(url);
+      const listEl = document.getElementById('artifactsList');
+      while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+      if (!result.ok) {
+        showError('Failed to load artifacts');
+        return;
+      }
+      const artifacts = result.data?.artifacts || [];
+      if (artifacts.length === 0) {
+        const el = document.createElement('div');
+        el.className = 'empty-state';
+        el.textContent = 'No artifacts found.';
+        listEl.appendChild(el);
+        return;
+      }
+      artifacts.forEach(artifact => {
+        const row = document.createElement('div');
+        row.className = 'project-row';
+        const info = document.createElement('div');
+        info.className = 'project-info';
+        const h3 = document.createElement('h3');
+        h3.textContent = artifact.artifactType || '(unknown type)';
+        const versionBadge = document.createElement('span');
+        versionBadge.className = 'version-badge';
+        versionBadge.textContent = 'v' + (artifact.version || 1);
+        h3.appendChild(versionBadge);
+        info.appendChild(h3);
+        const meta = document.createElement('div');
+        meta.className = 'project-meta';
+        meta.textContent = 'Project: ' + (artifact.projectName || 'N/A') +
+          ' | MIME: ' + (artifact.mimeType || 'N/A') +
+          ' | Size: ' + formatBytes(artifact.sizeBytes) +
+          ' | Created: ' + (artifact.createdAt ? new Date(artifact.createdAt).toLocaleString() : 'N/A');
+        info.appendChild(meta);
+        row.appendChild(info);
+        const downloadBtn = document.createElement('button');
+        downloadBtn.className = 'btn btn-secondary';
+        downloadBtn.textContent = 'Download';
+        downloadBtn.onclick = () => downloadArtifact(artifact, downloadBtn);
+        row.appendChild(downloadBtn);
+        listEl.appendChild(row);
+      });
+    }
+
+    async function downloadArtifact(artifact, btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const result = await apiFetch('/api/v1/artifacts/' + encodeURIComponent(artifact.id) + '/url?expiresIn=300');
+        if (!result.ok || !result.data?.url) throw new Error(result.data?.error || 'Failed to get download URL');
+        window.open(result.data.url, '_blank', 'noopener,noreferrer');
+      } catch (e) {
+        showError(e.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    // ---------- Keys Tab ----------
+    async function loadSecrets() {
+      const wsId = activeWorkspaceId;
+      if (!wsId) return;
+      const url = '/api/v1/workspaces/' + encodeURIComponent(wsId) + '/secrets';
+      const result = await apiFetch(url);
+      const listEl = document.getElementById('secretsList');
+      while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+      if (!result.ok) {
+        showError('Failed to load secrets');
+        return;
+      }
+      const secrets = result.data?.secrets || [];
+      if (secrets.length === 0) {
+        const el = document.createElement('div');
+        el.className = 'empty-state';
+        el.textContent = 'No saved keys.';
+        listEl.appendChild(el);
+        return;
+      }
+      secrets.forEach(s => {
+        const row = document.createElement('div');
+        row.className = 'project-row';
+        const info = document.createElement('div');
+        info.className = 'project-info';
+        const h3 = document.createElement('h3');
+        h3.textContent = s.provider;
+        info.appendChild(h3);
+        const meta = document.createElement('div');
+        meta.className = 'project-meta';
+        meta.textContent = 'Key version: ' + (s.keyVersion || 1) + ' | Updated: ' + (s.updatedAt ? new Date(s.updatedAt).toLocaleString() : 'N/A');
+        info.appendChild(meta);
+        row.appendChild(info);
+        if (canManageWorkspace()) {
+          const delBtn = document.createElement('button');
+          delBtn.className = 'btn btn-danger secret-delete-btn';
+          delBtn.textContent = 'Delete';
+          delBtn.onclick = () => deleteSecretProvider(s.provider, delBtn);
+          row.appendChild(delBtn);
+        }
+        listEl.appendChild(row);
+      });
+    }
+
+    async function deleteSecretProvider(provider, btn) {
+      if (!confirm('Delete secret for provider "' + provider + '"?')) return;
+      if (btn) btn.disabled = true;
+      const wsId = activeWorkspaceId;
+      const url = '/api/v1/workspaces/' + encodeURIComponent(wsId) + '/secrets/' + encodeURIComponent(provider);
+      const result = await apiFetch(url, { method: 'DELETE' });
+      if (!result.ok) {
+        showError(result.data?.error || 'Failed to delete secret');
+        if (btn) btn.disabled = false;
+        return;
+      }
+      showSuccess('Secret deleted: ' + provider);
+      await loadSecrets();
+    }
+
+    async function handleSecretSubmit(e) {
+      e.preventDefault();
+      const provider = document.getElementById('secretProvider').value.trim();
+      const accessToken = document.getElementById('secretAccessToken').value;
+      const refreshToken = document.getElementById('secretRefreshToken').value;
+      if (!provider || !accessToken) {
+        showError('Provider and access token are required');
+        return;
+      }
+      const wsId = activeWorkspaceId;
+      if (!wsId) {
+        showError('No active workspace');
+        return;
+      }
+      const secret = { accessToken };
+      if (refreshToken) secret.refreshToken = refreshToken;
+      const url = '/api/v1/workspaces/' + encodeURIComponent(wsId) + '/secrets/' + encodeURIComponent(provider);
+      const result = await apiFetch(url, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ secret })
+      });
+      document.getElementById('secretAccessToken').value = '';
+      document.getElementById('secretRefreshToken').value = '';
+      if (!result.ok) {
+        showError(result.data?.error || 'Failed to save secret');
+        return;
+      }
+      showSuccess('Secret saved for provider: ' + provider);
+      await loadSecrets();
+    }
+
     function handleDeltaEvent(event) {
       const { seq, eventType, payload, createdAt } = event;
-      
-      // Update timeline with new event
+
       const timelineEl = document.getElementById('timeline');
       const noTimelineEl = document.getElementById('noTimelineMessage');
       noTimelineEl.classList.add('hidden');
-      
+
       const eventDiv = document.createElement('div');
       eventDiv.className = 'timeline-item';
       eventDiv.innerHTML = \`
@@ -631,31 +1540,23 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       \`;
       timelineEl.prepend(eventDiv);
 
-      // If this is a task completion or unlock, refresh full state
       if (eventType === 'task_completed' || eventType === 'task_unlocked' || eventType === 'run_completed') {
         fetchProjectState();
       } else if (eventType === 'approval_requested' || eventType === 'approval_decided') {
-        // Approval state changed, refresh to update approval card
         fetchProjectState();
       }
     }
 
     async function fetchProjectState() {
       if (!currentProjectId) return;
-      try {
-        const res = await fetch(\`/api/v1/projects/\${currentProjectId}/state\`, { headers: getAuthHeaders() });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to fetch state');
-        renderState(data);
-      } catch (e) {
-        console.error('Fetch state error:', e);
-      }
+      const result = await apiFetch(\`/api/v1/projects/\${currentProjectId}/state\`);
+      if (result.ok) renderState(result.data);
     }
 
     function renderState(data) {
+      applyRoleGating();
       const { project, redisBudget, tasks, runs, toolExecutions, approvals, messages, auditLogs, approverId, events } = data;
-      
-      // Update budget meter
+
       const cap = redisBudget?.cap_cents || project?.config?.budget_cap_cents || 1000;
       const settled = redisBudget?.settled_cents || 0;
       const pct = Math.min(100, (settled / cap) * 100);
@@ -663,14 +1564,12 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       document.getElementById('budgetFill').className = 'budget-fill' + (pct > 80 ? ' danger' : pct > 60 ? ' warning' : '');
       document.getElementById('budgetText').textContent = \`Spend: $\${(settled/100).toFixed(2)} / $\${(cap/100).toFixed(2)}\`;
 
-      // Find the active run
       const run = runs?.find(r => r.id === currentRunId) || runs?.[0];
       if (!run) return;
 
       currentRunId = run.id;
       document.getElementById('noRunMessage').classList.add('hidden');
 
-      // Render run info
       const runInfoEl = document.getElementById('runInfo');
       runInfoEl.classList.remove('hidden');
       runInfoEl.innerHTML = \`
@@ -680,7 +1579,6 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         <div class="run-info-item"><span class="run-info-label">Project Seq</span><span class="run-info-value">\${project?.seq || 0}</span></div>
       \`;
 
-      // Render Task DAG
       const dagContainer = document.getElementById('dagContainer');
       if (tasks && tasks.length > 0) {
         dagContainer.innerHTML = tasks.map((task, idx) => {
@@ -689,7 +1587,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           const bpTask = tasks.find(t => t.id === task.id);
           const tierClass = bpTask?.tier ? 'dag-task-' + bpTask.tier.toLowerCase() : 'dag-task-m0';
           const role = bpTask?.role || 'unknown';
-          
+
           return \`
             <div class="dag-task">
               <div class="dag-task-icon \${tierClass}">\${bpTask?.tier || 'M0'}</div>
@@ -703,7 +1601,6 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         }).join('');
       }
 
-      // Render tool cards
       const runTools = toolExecutions?.filter(te => te.run_id === run.id) || [];
       const toolCardsEl = document.getElementById('toolCards');
       const noToolEl = document.getElementById('noToolMessage');
@@ -720,7 +1617,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
             <div class="tool-header">
               <span class="status-badge status-\${te.status}">\${te.status}</span>
-              <span style="font-size: 0.75rem; color: #6b7280;">Step \${te.step_index + 1}</span>
+              <span style="font-size: 0.75rem; color: #9ca3af;">Step \${te.step_index + 1}</span>
             </div>
             \${te.output ? \`<div class="tool-output">\${JSON.stringify(te.output, null, 2)}</div>\` : ''}
             \${te.error ? \`<div class="tool-output" style="color: #ef4444;">Error: \${te.error}</div>\` : ''}
@@ -728,18 +1625,24 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         \`).join('');
       }
 
-      // Render approval card
       const pendingApproval = approvals?.find(a => a.run_id === run.id && a.status === 'pending');
       const approvalCardEl = document.getElementById('approvalCard');
       const noApprovalEl = document.getElementById('noApprovalMessage');
-      
+
       if (pendingApproval) {
         currentApprovalId = pendingApproval.id;
         currentPreviewJson = pendingApproval.preview_json;
         noApprovalEl.classList.add('hidden');
         approvalCardEl.classList.remove('hidden');
-        
+
         const preview = pendingApproval.preview_json?.preview || {};
+        const actionButtonsHtml = canApprove()
+          ? \`<div class="approval-actions">
+            <button class="btn btn-success" onclick="decideApproval('approved')">Approve & Execute</button>
+            <button class="btn btn-danger" onclick="decideApproval('rejected')">Reject</button>
+            <button class="btn btn-warning" onclick="testTamper()">Verify Tamper (409)</button>
+          </div>\`
+          : '';
         approvalCardEl.innerHTML = \`
           <div class="approval-header">
             <span class="approval-title">\${pendingApproval.title}</span>
@@ -751,14 +1654,18 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
             <div class="approval-detail-row"><span class="approval-label">Report:</span><span class="approval-value">\${preview.report_summary || 'N/A'}</span></div>
           </div>
           <div class="approval-hash"><strong>SHA-256 Preview Hash:</strong> \${pendingApproval.preview_hash}</div>
-          <div class="approval-actions">
-            <button class="btn btn-success" onclick="decideApproval('approved')">Approve & Execute</button>
-            <button class="btn btn-danger" onclick="decideApproval('rejected')">Reject</button>
-            <button class="btn btn-warning" onclick="testTamper()">Verify Tamper (409)</button>
-          </div>
+          \${actionButtonsHtml}
         \`;
+        if (!canApprove()) {
+          const noteWrap = document.createElement('div');
+          noteWrap.className = 'approval-actions';
+          const noteSpan = document.createElement('span');
+          noteSpan.style.color = '#9ca3af';
+          noteSpan.textContent = 'Read-only — only workspace owners, admins, or approvers can decide pending requests.';
+          noteWrap.appendChild(noteSpan);
+          approvalCardEl.appendChild(noteWrap);
+        }
       } else {
-        // Check if there's an approved/rejected approval for this run
         const decidedApproval = approvals?.find(a => a.run_id === run.id && (a.status === 'approved' || a.status === 'rejected'));
         if (decidedApproval) {
           noApprovalEl.classList.add('hidden');
@@ -784,7 +1691,6 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         }
       }
 
-      // Render timeline - combine project events with audit logs and messages
       const allEvents = [];
       if (events) {
         for (const ev of events) {
@@ -802,7 +1708,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         }
       }
       allEvents.sort((a, b) => new Date(a.time) - new Date(b.time));
-      
+
       const timelineEl = document.getElementById('timeline');
       const noTimelineEl = document.getElementById('noTimelineMessage');
       if (allEvents.length === 0) {
@@ -822,7 +1728,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
     async function decideApproval(decision) {
       if (!currentApprovalId || !currentPreviewJson) return;
-      
+
       const btnText = decision === 'approved' ? 'Approve & Execute' : 'Reject';
       const btn = Array.from(document.querySelectorAll('.approval-actions button')).find(b => b.textContent.includes(btnText));
       if (btn) {
@@ -831,9 +1737,9 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       }
 
       try {
-        const res = await fetch(\`/api/v1/approvals/\${currentApprovalId}/decide\`, {
+        const result = await apiFetch(\`/api/v1/approvals/\${currentApprovalId}/decide\`, {
           method: 'POST',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             decision,
             submittedPreviewJson: currentPreviewJson,
@@ -841,12 +1747,9 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
             reason: decision === 'rejected' ? 'Rejected via console' : undefined
           })
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || \`HTTP \${res.status}\`);
-        
+        if (!result.ok) throw new Error(result.data?.error || \`HTTP \${result.status}\`);
+
         showSuccess(\`Approval \${decision}!\`);
-        
-        // Fetch updated state
         await fetchProjectState();
       } catch (e) {
         showError(e.message);
@@ -860,7 +1763,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
     async function testTamper() {
       if (!currentApprovalId || !currentPreviewJson) return;
-      
+
       const btn = Array.from(document.querySelectorAll('.approval-actions button')).find(b => b.textContent.includes('Verify Tamper'));
       if (btn) {
         btn.disabled = true;
@@ -870,10 +1773,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       try {
         const tampered = JSON.parse(JSON.stringify(currentPreviewJson));
         tampered.preview.body = (tampered.preview.body || '') + ' ';
-        
-        const res = await fetch(\`/api/v1/approvals/\${currentApprovalId}/decide\`, {
+
+        const result = await apiFetch(\`/api/v1/approvals/\${currentApprovalId}/decide\`, {
           method: 'POST',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             decision: 'approved',
             submittedPreviewJson: tampered,
@@ -881,12 +1784,11 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
             reason: 'Tamper test'
           })
         });
-        const data = await res.json();
-        
-        if (res.status === 409) {
+
+        if (result.status === 409) {
           showSuccess('✓ Security test passed: 409 Preview hash mismatch - payload tampered');
         } else {
-          showError('Unexpected response: ' + JSON.stringify(data));
+          showError('Unexpected response: ' + JSON.stringify(result.data));
         }
       } catch (e) {
         showError(e.message);
@@ -898,28 +1800,57 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       }
     }
 
-    // Initial load
-    async function init() {
-      updateAuthBadge();
+    // ---------- Init ----------
+    async function initDashboard() {
+      loadWorkspaces();
+      applyRoleGating();
       await loadBlueprints();
-      // Check for existing project
+
+      // Check for existing active project
+      let resumed = false;
       try {
-        const res = await fetch('/api/v1/projects', { headers: getAuthHeaders() });
-        const data = await res.json();
-        if (data.projects && data.projects.length > 0) {
-          const activeProject = data.projects.find(p => p.active_run && ['queued', 'claiming', 'running', 'parked_approval'].includes(p.active_run?.status));
+        const projectsUrl = activeWorkspaceId ? '/api/v1/projects?workspaceId=' + encodeURIComponent(activeWorkspaceId) : '/api/v1/projects';
+        const result = await apiFetch(projectsUrl);
+        if (result.ok && result.data?.projects?.length > 0) {
+          const activeProject = result.data.projects.find(p => p.active_run && ['queued', 'claiming', 'running', 'parked_approval'].includes(p.active_run?.status));
           if (activeProject) {
             currentProjectId = activeProject.id;
             currentRunId = activeProject.active_run.id;
             showSuccess('Resumed existing project');
             clearSSEReconnectTimer();
             connectSSE();
+            resumed = true;
           }
         }
       } catch (e) {
         // No existing project
       }
+
+      // Default tab: console if active project resumed, otherwise workflows
+      switchTab(resumed ? 'console' : 'workflows');
+      await refreshApprovalsBadge();
     }
+
+    // Entry point
+    async function init() {
+      loadSession();
+      if (session.accessToken && session.refreshToken) {
+        // Validate session via /auth/me
+        const result = await apiFetch('/api/v1/auth/me');
+        if (result.ok) {
+          session.user = result.data;
+          saveSession();
+          showDashboardView();
+          await initDashboard();
+          return;
+        }
+      }
+      // No valid session -> show login
+      showLoginView();
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', handleLogin);
+    document.getElementById('secretForm').addEventListener('submit', handleSecretSubmit);
 
     init();
   </script>
@@ -967,6 +1898,37 @@ async function seedOrGetCoreOrg() {
       `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'approver') ON CONFLICT DO NOTHING`,
       [wsId, approverId]
     );
+
+    // Dev-only password seeding (only when DEV_AUTH is enabled)
+    if (isDevAuthEnabled()) {
+      // Seed password hash for the dev owner user if missing
+      const approverResult2 = await client.query(`SELECT id, password_hash FROM users WHERE id = $1`, [approverId]);
+      if (approverResult2.rows.length > 0 && approverResult2.rows[0].password_hash === null) {
+        await client.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [hashPassword('admin123!'), approverId]);
+      }
+
+      // Ensure viewer@doddle.local exists in the same dev org/workspace
+      let viewerId: string;
+      let viewerResult = await client.query(`SELECT id FROM users WHERE email = $1`, ['viewer@doddle.local']);
+      if (viewerResult.rows.length === 0) {
+        const inserted = await client.query(
+          `INSERT INTO users (org_id, email, display_name, role) VALUES ($1, $2, 'Dev Viewer', 'viewer') RETURNING id`,
+          [orgId, 'viewer@doddle.local']
+        );
+        viewerId = inserted.rows[0].id;
+      } else {
+        viewerId = viewerResult.rows[0].id;
+      }
+      const viewerHashRes = await client.query(`SELECT password_hash FROM users WHERE id = $1`, [viewerId]);
+      if (viewerHashRes.rows.length > 0 && viewerHashRes.rows[0].password_hash === null) {
+        await client.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [hashPassword('viewer123!'), viewerId]);
+      }
+      // Add viewer to workspace with 'viewer' role
+      await client.query(
+        `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'viewer') ON CONFLICT DO NOTHING`,
+        [wsId, viewerId]
+      );
+    }
 
     return { orgId, wsId, approverId };
   } finally {
@@ -1183,6 +2145,15 @@ async function getProjectState(projectId: string) {
 async function main() {
   assertProductionAuthReady();
   await budgetGuard.connect();
+
+  // Dev-only: seed local dev org/workspace/users and password hashes when DEV_AUTH is enabled
+  if (isDevAuthEnabled()) {
+    try {
+      await seedOrGetCoreOrg();
+    } catch (err) {
+      log.error('Failed to seed dev auth users', { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
   
   const app = Fastify({
     logger: {
@@ -1278,17 +2249,104 @@ async function main() {
     };
   });
   
+  // POST /api/v1/auth/login - Public login (email + password)
+  app.post('/api/v1/auth/login', async (request, reply) => {
+    const { email, password } = (request.body ?? {}) as { email?: unknown; password?: unknown };
+    if (typeof email !== 'string' || email.trim().length === 0 || typeof password !== 'string' || password.length === 0) {
+      reply.code(400);
+      return { error: 'Email and password are required' };
+    }
+
+    const client = await pgPool.connect();
+    try {
+      const res = await client.query(
+        `SELECT id, org_id, email, display_name, role, password_hash FROM users WHERE LOWER(email) = LOWER($1)`,
+        [email.trim()]
+      );
+      const user = res.rows[0];
+      if (!user || user.password_hash === null || !verifyPassword(password, user.password_hash)) {
+        reply.code(401);
+        return { error: 'Invalid email or password' };
+      }
+
+      const workspacesResult = await client.query(`
+        SELECT w.id, w.name, w.slug, wm.role
+        FROM workspaces w
+        JOIN workspace_members wm ON wm.workspace_id = w.id
+        WHERE wm.user_id = $1
+        ORDER BY w.created_at
+      `, [user.id]);
+
+      const accessToken = createToken({ userId: user.id, orgId: user.org_id, role: user.role, email: user.email }, 3600);
+      const refreshToken = createRefreshToken({ userId: user.id, orgId: user.org_id, role: user.role, email: user.email });
+
+      return {
+        accessToken,
+        refreshToken,
+        expiresIn: 3600,
+        user: {
+          userId: user.id,
+          orgId: user.org_id,
+          role: user.role,
+          email: user.email,
+          displayName: user.display_name,
+          workspaces: workspacesResult.rows,
+        },
+      };
+    } finally {
+      client.release();
+    }
+  });
+
   // POST /api/v1/auth/refresh - Refresh access token
-  app.post('/api/v1/auth/refresh', { preHandler: requireAuth(pgPool) }, async (request, reply) => {
-    const auth = request.auth!;
-    const accessToken = createToken({
-      userId: auth.user.userId,
-      orgId: auth.user.orgId,
-      role: auth.user.role,
-      email: auth.user.email,
-    }, 3600); // 1 hour
-    
-    return { accessToken, expiresIn: 3600 };
+  // Path A: { refreshToken } in body (works even when the access token has expired)
+  // Path B: backward-compatible Bearer access token or x-dev-user-id (DEV_AUTH)
+  app.post('/api/v1/auth/refresh', async (request, reply) => {
+    const body = (request.body ?? {}) as { refreshToken?: unknown };
+
+    // Path A: refresh token in body
+    if (body.refreshToken !== undefined && body.refreshToken !== null) {
+      const decoded = typeof body.refreshToken === 'string' ? verifyRefreshToken(body.refreshToken) : null;
+      if (!decoded) {
+        reply.code(401);
+        return { error: 'Invalid or expired token' };
+      }
+      const res = await pgPool.query(`SELECT id, org_id, role, email FROM users WHERE id = $1`, [decoded.userId]);
+      if (res.rows.length === 0) {
+        reply.code(401);
+        return { error: 'Invalid or expired token' };
+      }
+      const user = res.rows[0];
+      const accessToken = createToken({ userId: user.id, orgId: user.org_id, role: user.role, email: user.email }, 3600);
+      const refreshToken = createRefreshToken({ userId: user.id, orgId: user.org_id, role: user.role, email: user.email });
+      return { accessToken, refreshToken, expiresIn: 3600 };
+    }
+
+    // Path B: Bearer access token or DEV_AUTH bypass
+    let user: { id: string; org_id: string; role: string; email: string } | null = null;
+    const devUserId = request.headers['x-dev-user-id'];
+    if (isDevAuthEnabled() && devUserId) {
+      const res = await pgPool.query(`SELECT id, org_id, role, email FROM users WHERE id = $1`, [devUserId]);
+      if (res.rows.length > 0) user = res.rows[0];
+    }
+    if (!user) {
+      const token = extractBearerToken(request.headers.authorization);
+      if (token) {
+        const decoded = verifyToken(token);
+        if (decoded) {
+          const res = await pgPool.query(`SELECT id, org_id, role, email FROM users WHERE id = $1`, [decoded.userId]);
+          if (res.rows.length > 0) user = res.rows[0];
+        }
+      }
+    }
+    if (!user) {
+      reply.code(401);
+      return { error: 'Invalid or expired token' };
+    }
+
+    const accessToken = createToken({ userId: user.id, orgId: user.org_id, role: user.role, email: user.email }, 3600);
+    const refreshToken = createRefreshToken({ userId: user.id, orgId: user.org_id, role: user.role, email: user.email });
+    return { accessToken, refreshToken, expiresIn: 3600 };
   });
 
   // GET /api/v1/blueprints - List all blueprints
@@ -1374,15 +2432,33 @@ async function main() {
       const client = await pgPool.connect();
       try {
         const auth = request.auth!;
+        const { workspaceId } = request.query as { workspaceId?: string };
+
+        if (workspaceId !== undefined) {
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workspaceId)) {
+            reply.code(400);
+            return { error: 'Invalid workspaceId' };
+          }
+          const memberRes = await client.query(
+            `SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`,
+            [workspaceId, auth.user.userId]
+          );
+          if (memberRes.rows.length === 0) {
+            reply.code(403);
+            return { error: 'Access denied' };
+          }
+        }
+
         const result = await client.query(
-          `SELECT p.id, p.name, p.seq, p.created_at, p.config, b.key as blueprint_key, b.name as blueprint_name, b.manifest->>'vertical_slug' as vertical_slug,
+          `SELECT p.id, p.name, p.seq, p.created_at, p.config, p.workspace_id, b.key as blueprint_key, b.name as blueprint_name, b.manifest->>'vertical_slug' as vertical_slug,
            (SELECT json_build_object('id', r.id, 'status', r.status, 'current_step', r.current_step, 'total_steps', r.total_steps) 
             FROM runs r WHERE r.project_id = p.id ORDER BY r.created_at DESC LIMIT 1) as active_run
            FROM projects p
            JOIN blueprints b ON b.id = p.blueprint_id
            WHERE p.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE user_id = $1)
+             AND ($2::uuid IS NULL OR p.workspace_id = $2::uuid)
            ORDER BY p.created_at DESC LIMIT 20`,
-          [auth.user.userId]
+          [auth.user.userId, workspaceId ?? null]
         );
         return { projects: result.rows };
       } finally {
@@ -1492,6 +2568,18 @@ async function main() {
       targetWorkspaceId = res.rows[0].workspace_id;
     }
     
+    // --- Role-based access: viewers cannot launch ---
+    const memberRes = await pgPool.query(
+      `SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`,
+      [targetWorkspaceId, userId]
+    );
+    const userRole = memberRes.rows.length > 0 ? memberRes.rows[0].role : null;
+    const allowedRoles = ['owner', 'admin', 'approver', 'member'];
+    if (!allowedRoles.includes(userRole)) {
+      reply.code(403);
+      return { error: 'Viewers have read-only access and cannot launch workflows' };
+    }
+    
     try {
       const data = await launchBlueprintProject(key, targetWorkspaceId);
       log.info('Blueprint launched', { runId: data.runId, projectId: data.projectId, workspaceId: targetWorkspaceId, blueprintKey: key });
@@ -1556,6 +2644,57 @@ async function main() {
     return { ok: true, approval: result.approval, runStatus: result.runStatus };
   });
 
+  // GET /api/v1/workspaces/:wsId/approvals - List approvals for workspace (optionally filtered by status)
+  app.get('/api/v1/workspaces/:wsId/approvals', { preHandler: [requireAuth(pgPool), requireWorkspaceRole(['owner', 'admin', 'approver', 'member', 'viewer'])(pgPool)] }, async (request, reply) => {
+    const { wsId } = request.params as { wsId: string };
+    const { status } = request.query as { status?: string };
+    const validStatuses = ['pending', 'approved', 'rejected', 'expired'];
+    const statusFilter = status && validStatuses.includes(status) ? status : null;
+
+    const client = await pgPool.connect();
+    try {
+      const result = await client.query(
+        `SELECT a.id, a.run_id, p.id as project_id, p.name as project_name, a.tool_execution_id,
+                a.kind, a.title, a.description, a.preview_hash, a.preview_json, a.status,
+                a.sla_expires_at, a.sla_warned_at, a.decided_by, a.decided_at, a.decision_reason, a.created_at
+         FROM approvals a
+         JOIN runs r ON r.id = a.run_id
+         JOIN projects p ON p.id = r.project_id
+         WHERE p.workspace_id = $1
+           AND ($2::approval_status IS NULL OR a.status = $2::approval_status)
+         ORDER BY (a.status = 'pending') DESC, a.created_at DESC
+         LIMIT 100`,
+        [wsId, statusFilter]
+      );
+      return {
+        approvals: result.rows.map(row => ({
+          id: row.id,
+          runId: row.run_id,
+          projectId: row.project_id,
+          projectName: row.project_name,
+          toolExecutionId: row.tool_execution_id,
+          kind: row.kind,
+          title: row.title,
+          description: row.description,
+          previewHash: row.preview_hash,
+          previewJson: row.preview_json,
+          status: row.status,
+          slaExpiresAt: row.sla_expires_at,
+          slaWarnedAt: row.sla_warned_at,
+          decidedBy: row.decided_by,
+          decidedAt: row.decided_at,
+          decisionReason: row.decision_reason,
+          createdAt: row.created_at
+        }))
+      };
+    } catch (e) {
+      reply.code(500);
+      return { error: e instanceof Error ? e.message : 'Failed to list approvals' };
+    } finally {
+      client.release();
+    }
+  });
+
   // PUT /api/v1/workspaces/:wsId/secrets/:provider - Store secret in vault (write-only)
   app.put('/api/v1/workspaces/:wsId/secrets/:provider', { preHandler: [requireAuth(pgPool), requireWorkspaceRole(['owner', 'admin'])(pgPool)] }, async (request, reply) => {
     const { wsId, provider } = request.params as { wsId: string; provider: string };
@@ -1582,6 +2721,36 @@ async function main() {
     } catch (e) {
       reply.code(500);
       return { error: e instanceof Error ? e.message : 'Failed to store secret' };
+    }
+  });
+
+  // GET /api/v1/workspaces/:wsId/secrets - List stored secret providers (metadata only)
+  app.get('/api/v1/workspaces/:wsId/secrets', { preHandler: [requireAuth(pgPool), requireWorkspaceRole(['owner', 'admin', 'approver', 'member', 'viewer'])(pgPool)] }, async (request, reply) => {
+    const { wsId } = request.params as { wsId: string };
+    try {
+      const secrets = await workspaceVault.listSecretProviders(wsId);
+      return {
+        secrets: secrets.map(s => ({ provider: s.provider, keyVersion: s.key_version, updatedAt: s.updated_at }))
+      };
+    } catch (e) {
+      reply.code(500);
+      return { error: e instanceof Error ? e.message : 'Failed to list secrets' };
+    }
+  });
+
+  // DELETE /api/v1/workspaces/:wsId/secrets/:provider - Delete a stored secret
+  app.delete('/api/v1/workspaces/:wsId/secrets/:provider', { preHandler: [requireAuth(pgPool), requireWorkspaceRole(['owner', 'admin'])(pgPool)] }, async (request, reply) => {
+    const { wsId, provider } = request.params as { wsId: string; provider: string };
+    try {
+      const deleted = await workspaceVault.deleteSecret(wsId, provider);
+      if (!deleted) {
+        reply.code(404);
+        return { error: 'Secret not found' };
+      }
+      return { ok: true, provider };
+    } catch (e) {
+      reply.code(500);
+      return { error: e instanceof Error ? e.message : 'Failed to delete secret' };
     }
   });
 
@@ -1735,6 +2904,50 @@ async function main() {
     } catch (e) {
       reply.code(500);
       return { error: e instanceof Error ? e.message : 'Failed to generate URL' };
+    }
+  });
+
+  // GET /api/v1/workspaces/:wsId/artifacts - List artifacts for workspace (optionally filtered by project)
+  app.get('/api/v1/workspaces/:wsId/artifacts', { preHandler: [requireAuth(pgPool), requireWorkspaceRole(['owner', 'admin', 'approver', 'member', 'viewer'])(pgPool)] }, async (request, reply) => {
+    const { wsId } = request.params as { wsId: string };
+    const { projectId } = request.query as { projectId?: string };
+    if (projectId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(projectId)) {
+      reply.code(400);
+      return { error: 'Invalid projectId' };
+    }
+
+    const client = await pgPool.connect();
+    try {
+      const result = await client.query(
+        `SELECT a.id, a.project_id, p.name as project_name, a.task_id, a.artifact_type,
+                a.mime_type, a.size_bytes, a.sha256_fingerprint, a.version, a.created_at
+         FROM artifacts a
+         JOIN projects p ON p.id = a.project_id
+         WHERE p.workspace_id = $1
+           AND ($2::uuid IS NULL OR a.project_id = $2::uuid)
+         ORDER BY a.created_at DESC, a.version DESC
+         LIMIT 100`,
+        [wsId, projectId ?? null]
+      );
+      return {
+        artifacts: result.rows.map(row => ({
+          id: row.id,
+          projectId: row.project_id,
+          projectName: row.project_name,
+          taskId: row.task_id,
+          artifactType: row.artifact_type,
+          mimeType: row.mime_type,
+          sizeBytes: row.size_bytes,
+          sha256Fingerprint: row.sha256_fingerprint,
+          version: row.version,
+          createdAt: row.created_at
+        }))
+      };
+    } catch (e) {
+      reply.code(500);
+      return { error: e instanceof Error ? e.message : 'Failed to list artifacts' };
+    } finally {
+      client.release();
     }
   });
 

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateBlueprintManifest, isValidBlueprintKey } from '../packages/contracts/dist/index.js';
-import { createToken, verifyToken, isDevAuthEnabled } from '../apps/server/dist/auth.js';
+import { createToken, verifyToken, isDevAuthEnabled, hashPassword, verifyPassword, createRefreshToken, verifyRefreshToken } from '../apps/server/dist/auth.js';
 
 // ---------------------------------------------------------------------------
 // Blueprint manifest validation
@@ -281,4 +281,115 @@ test('isDevAuthEnabled: false unless DEV_AUTH=1 and NODE_ENV !== production', ()
 
   // restore
   setEnv(undefined, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// Task 3B — Password hashing & refresh tokens
+// ---------------------------------------------------------------------------
+
+test('hashPassword / verifyPassword: matching password verifies, wrong password and malformed hashes are rejected safely', () => {
+  const password = 'correct-horse-battery-staple!';
+  const hash = hashPassword(password);
+  assert.equal(typeof hash, 'string');
+  assert.ok(hash.includes(':'), 'hash must contain salt separator');
+
+  // Correct password verifies
+  assert.equal(verifyPassword(password, hash), true, 'matching password must verify');
+
+  // Wrong password rejected
+  assert.equal(verifyPassword('wrong-password', hash), false, 'wrong password must be rejected');
+  assert.equal(verifyPassword('', hash), false, 'empty password must be rejected');
+
+  // Malformed hashes must not throw
+  const malformedHashes = ['', 'nocolon', 'salt:gg', 'salt:', ':key', 'salt:key:extra'];
+  for (const bad of malformedHashes) {
+    let threw = false;
+    let result = null;
+    try {
+      result = verifyPassword(password, bad);
+    } catch {
+      threw = true;
+    }
+    assert.equal(threw, false, `verifyPassword must not throw on malformed hash: ${JSON.stringify(bad)}`);
+    assert.equal(result, false, `malformed hash must be rejected: ${JSON.stringify(bad)}`);
+  }
+
+  // Null/undefined hash also safely rejected
+  assert.equal(verifyPassword(password, null), false);
+  assert.equal(verifyPassword(password, undefined), false);
+
+  // Hash is deterministic per salt (two hashes of same password differ due to random salt)
+  const hash2 = hashPassword(password);
+  assert.notEqual(hash, hash2, 'two hashes of the same password should differ (random salt)');
+  assert.equal(verifyPassword(password, hash2), true, 'both hashes must verify the same password');
+});
+
+test('createRefreshToken / verifyRefreshToken: valid token verifies cleanly; tampered/expired return null', () => {
+  process.env.JWT_SECRET = JWT_SECRET;
+  delete process.env.NODE_ENV;
+
+  const payload = {
+    userId: '11111111-1111-1111-1111-111111111111',
+    orgId: '22222222-2222-2222-2222-222222222222',
+    role: 'viewer',
+    email: 'refresh@example.com',
+  };
+
+  // Valid refresh token verifies
+  const refresh = createRefreshToken(payload, 3600);
+  assert.equal(typeof refresh, 'string');
+  const decoded = verifyRefreshToken(refresh);
+  assert.ok(decoded, 'valid refresh token must verify');
+  assert.equal(decoded.userId, payload.userId);
+  assert.equal(decoded.orgId, payload.orgId);
+  assert.equal(decoded.role, payload.role);
+  assert.equal(decoded.email, payload.email);
+  assert.ok(decoded.exp > Math.floor(Date.now() / 1000), 'exp must be in the future');
+
+  // Tampered signature -> null
+  const parts = refresh.split('.');
+  const badSig = parts[2] === 'AAAA' ? 'BBBB' : 'AAAA';
+  const tampered = `${parts[0]}.${parts[1]}.${badSig}`;
+  assert.equal(verifyRefreshToken(tampered), null, 'tampered refresh token must be rejected');
+
+  // Expired refresh token -> null
+  const expired = createRefreshToken(payload, -10);
+  assert.equal(verifyRefreshToken(expired), null, 'expired refresh token must be rejected');
+
+  // Zero-lifetime refresh token -> null
+  const zero = createRefreshToken(payload, 0);
+  assert.equal(verifyRefreshToken(zero), null, 'zero-lifetime refresh token must be rejected');
+
+  // Malformed strings -> null
+  assert.equal(verifyRefreshToken('not-a-jwt'), null);
+  assert.equal(verifyRefreshToken(''), null);
+  assert.equal(verifyRefreshToken('a.b'), null);
+  assert.equal(verifyRefreshToken('a.b.c.d'), null);
+});
+
+test('Token type separation: access tokens rejected by verifyRefreshToken and refresh tokens rejected by verifyToken', () => {
+  process.env.JWT_SECRET = JWT_SECRET;
+  delete process.env.NODE_ENV;
+
+  const payload = {
+    userId: '33333333-3333-3333-3333-333333333333',
+    orgId: '44444444-4444-4444-4444-444444444444',
+    role: 'approver',
+    email: 'separation@example.com',
+  };
+
+  const access = createToken(payload, 3600);
+  const refresh = createRefreshToken(payload, 3600);
+
+  // Access token must verify as an access token
+  assert.ok(verifyToken(access), 'access token must verify via verifyToken');
+
+  // Access token must NOT verify as a refresh token
+  assert.equal(verifyRefreshToken(access), null, 'access token must be rejected by verifyRefreshToken');
+
+  // Refresh token must verify as a refresh token
+  assert.ok(verifyRefreshToken(refresh), 'refresh token must verify via verifyRefreshToken');
+
+  // Refresh token must NOT verify as an access token
+  assert.equal(verifyToken(refresh), null, 'refresh token must be rejected by verifyToken');
 });

@@ -8,7 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createToken, verifyToken } from '../apps/server/dist/auth.js';
+import { createToken, verifyToken, hashPassword } from '../apps/server/dist/auth.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -573,5 +573,135 @@ describe('Task 2A integration tests', () => {
     const st = await client2.query(`SELECT status FROM approvals WHERE id=$1`, [approvalId]);
     assert.equal(st.rows[0].status, 'approved');
     client2.release();
+  });
+
+  test('Auth login & refresh flow (POST /api/v1/auth/login, /api/v1/auth/refresh, /api/v1/auth/me)', async () => {
+    // Set a password_hash on the seeded owner user
+    const password = 'TestPass123!';
+    const passwordHash = hashPassword(password);
+    const client = await pgPool.connect();
+    await client.query(`UPDATE users SET password_hash=$1 WHERE id=$2`, [passwordHash, ownerId]);
+    client.release();
+
+    const base = 'http://localhost:3991/api/v1/auth';
+
+    // Missing fields -> 400
+    let r = await api('POST', `${base}/login`, { body: {} });
+    assert.equal(r.status, 400, `expected 400 for missing fields, got ${r.status}`);
+    r = await api('POST', `${base}/login`, { body: { email: 'only-email' } });
+    assert.equal(r.status, 400, `expected 400 for missing password, got ${r.status}`);
+    r = await api('POST', `${base}/login`, { body: { password: 'only-pass' } });
+    assert.equal(r.status, 400, `expected 400 for missing email, got ${r.status}`);
+
+    // Wrong password -> 401
+    r = await api('POST', `${base}/login`, { body: { email: `${ownerId}@x.com`, password: 'WrongPass' } });
+    assert.equal(r.status, 401, `expected 401 for wrong password, got ${r.status}: ${JSON.stringify(r.body)}`);
+
+    // Valid credentials -> 200 with tokens and workspaces, NO password_hash
+    r = await api('POST', `${base}/login`, { body: { email: `${ownerId}@x.com`, password } });
+    assert.equal(r.status, 200, `expected 200 for valid login, got ${r.status}: ${JSON.stringify(r.body)}`);
+    assert.ok(r.body.accessToken, 'accessToken must be present');
+    assert.ok(r.body.refreshToken, 'refreshToken must be present');
+    assert.ok(r.body.user, 'user object must be present');
+    assert.equal(r.body.user.userId, ownerId);
+    assert.ok(Array.isArray(r.body.user.workspaces), 'user.workspaces must be array');
+    assert.ok(r.body.user.workspaces.length > 0, 'user must have at least one workspace');
+    assert.ok(!r.body.user.password_hash, 'password_hash must NOT be in user object');
+
+    // Refresh with valid refreshToken (no Authorization header) -> 200 with fresh tokens
+    const refreshToken = r.body.refreshToken;
+    r = await api('POST', `${base}/refresh`, { body: { refreshToken } });
+    assert.equal(r.status, 200, `expected 200 for valid refresh, got ${r.status}: ${JSON.stringify(r.body)}`);
+    assert.ok(r.body.accessToken, 'new accessToken must be present');
+    assert.ok(r.body.refreshToken, 'new refreshToken must be present');
+    assert.notEqual(r.body.accessToken, refreshToken, 'new accessToken must differ from old refreshToken');
+    const newAccessToken = r.body.accessToken;
+    const newRefreshToken = r.body.refreshToken;
+
+    // Refresh with accessToken passed as refreshToken -> 401
+    r = await api('POST', `${base}/refresh`, { body: { refreshToken: newAccessToken } });
+    assert.equal(r.status, 401, `expected 401 when passing accessToken as refreshToken, got ${r.status}`);
+
+    // GET /auth/me with refreshed accessToken -> 200
+    r = await api('GET', `${base}/me`, { token: newAccessToken });
+    assert.equal(r.status, 200, `expected 200 for /me with refreshed token, got ${r.status}: ${JSON.stringify(r.body)}`);
+    assert.equal(r.body.userId, ownerId);
+  });
+
+  test('Operator console endpoints, workspace filtering & viewer RBAC', async () => {
+    const ownerToken = createToken({ userId: ownerId, orgId: 'x', role: 'owner', email: 'o@x' }, 3600);
+    const viewerToken = createToken({ userId: viewerId, orgId: 'x', role: 'viewer', email: 'v@x' }, 3600);
+    const base = `http://localhost:3991/api/v1`;
+
+    // ---- Secrets: PUT as owner -> GET as viewer returns metadata only (no ciphertext) ----
+    let r = await api('PUT', `${base}/workspaces/${wsId}/secrets/test-provider`, { token: ownerToken, body: { secret: { accessToken: 'super-secret-value', refreshToken: 'refresh-xyz' } } });
+    assert.equal(r.status, 200, `PUT secret as owner -> 200, got ${r.status}: ${JSON.stringify(r.body)}`);
+
+    r = await api('GET', `${base}/workspaces/${wsId}/secrets`, { token: viewerToken });
+    assert.equal(r.status, 200, `GET secrets as viewer -> 200, got ${r.status}: ${JSON.stringify(r.body)}`);
+    assert.ok(Array.isArray(r.body.secrets));
+    assert.ok(r.body.secrets.some(s => s.provider === 'test-provider'), 'secret provider must be listed');
+    // Ensure NO ciphertext or secret values leaked
+    const json = JSON.stringify(r.body);
+    assert.ok(!json.includes('super-secret-value'), 'secret value must not be in response');
+    assert.ok(!json.includes('refresh-xyz'), 'refresh token must not be in response');
+    assert.ok(!json.includes('ciphertext'), 'ciphertext must not be in response');
+
+    // DELETE as viewer -> 403
+    r = await api('DELETE', `${base}/workspaces/${wsId}/secrets/test-provider`, { token: viewerToken });
+    assert.equal(r.status, 403, `DELETE secret as viewer -> 403, got ${r.status}`);
+
+    // DELETE as owner -> 200
+    r = await api('DELETE', `${base}/workspaces/${wsId}/secrets/test-provider`, { token: ownerToken });
+    assert.equal(r.status, 200, `DELETE secret as owner -> 200, got ${r.status}: ${JSON.stringify(r.body)}`);
+
+    // Second DELETE -> 404
+    r = await api('DELETE', `${base}/workspaces/${wsId}/secrets/test-provider`, { token: ownerToken });
+    assert.equal(r.status, 404, `DELETE secret again -> 404, got ${r.status}`);
+
+    // ---- Artifacts & Workspace Project Filter ----
+    r = await api('GET', `${base}/workspaces/${wsId}/artifacts`, { token: ownerToken });
+    assert.equal(r.status, 200, `GET workspace artifacts -> 200, got ${r.status}: ${JSON.stringify(r.body)}`);
+    assert.ok(Array.isArray(r.body.artifacts));
+
+    // projectId=not-a-uuid -> 400
+    r = await api('GET', `${base}/workspaces/${wsId}/artifacts?projectId=not-a-uuid`, { token: ownerToken });
+    assert.equal(r.status, 400, `GET artifacts with invalid projectId -> 400, got ${r.status}`);
+
+    // Workspace projects filter
+    r = await api('GET', `${base}/projects?workspaceId=${wsId}`, { token: ownerToken });
+    assert.equal(r.status, 200, `GET projects with workspaceId -> 200, got ${r.status}: ${JSON.stringify(r.body)}`);
+    assert.ok(Array.isArray(r.body.projects));
+    for (const p of r.body.projects) {
+      assert.equal(p.workspace_id, wsId, `all returned projects must have workspace_id=${wsId}`);
+    }
+
+    // workspaceId=not-a-uuid -> 400
+    r = await api('GET', `${base}/projects?workspaceId=not-a-uuid`, { token: ownerToken });
+    assert.equal(r.status, 400, `GET projects with invalid workspaceId -> 400, got ${r.status}`);
+
+    // ---- Approvals List & Launch RBAC ----
+    r = await api('GET', `${base}/workspaces/${wsId}/approvals?status=pending`, { token: viewerToken });
+    assert.equal(r.status, 200, `GET approvals as viewer -> 200, got ${r.status}: ${JSON.stringify(r.body)}`);
+    assert.ok(Array.isArray(r.body.approvals));
+
+    // Launch as viewer -> 403
+    // Need a blueprint key that exists in this workspace
+    r = await api('GET', `${base}/blueprints`, { token: ownerToken });
+    const bp = r.body.blueprints.find(b => b.workspace_id === wsId || !b.workspace_id);
+    if (bp) {
+      r = await api('POST', `${base}/projects/launch`, { token: viewerToken, body: { blueprintKey: bp.key, workspaceId: wsId } });
+      assert.equal(r.status, 403, `POST launch as viewer -> 403, got ${r.status}: ${JSON.stringify(r.body)}`);
+      assert.ok(r.body.error && r.body.error.includes('read-only'));
+    }
+
+    // ---- Dashboard HTML smoke check ----
+    r = await api('GET', 'http://localhost:3991/', { token: ownerToken });
+    assert.equal(r.status, 200, `GET / dashboard -> 200, got ${r.status}`);
+    const html = typeof r.body === 'string' ? r.body : JSON.stringify(r.body);
+    assert.ok(html.includes('loginForm'), 'dashboard HTML must contain loginForm');
+    assert.ok(html.includes('readonlyBanner'), 'dashboard HTML must contain readonlyBanner');
+    assert.ok(!html.includes('x-dev-user-id'), 'dashboard must NOT contain x-dev-user-id');
+    assert.ok(!html.includes('DEV_APPROVER_ID'), 'dashboard must NOT contain DEV_APPROVER_ID');
   });
 });
